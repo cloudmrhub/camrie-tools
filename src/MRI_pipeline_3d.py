@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """
-MRI_pipeline_3d.py — 3D MRI Simulation Pipeline (KomaMRI)
+MRI_pipeline_3d.py — Experimental volumetric MRI pipeline (KomaMRI)
+
+This source-checkout script is separate from camrie_tools.MRI_pipeline and
+is not an installed package command. It requires nibabel and a compatible
+Julia script supplied with --julia-script; the historical
+simulate_batch_final.jl auto-detection target is not bundled here.
 
 Designed for 3D sequences created by gre3d.py and tse3d.py.
 

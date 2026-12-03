@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
 """
-mri_pipeline_final.py — Corrected Unified MRI Simulation Pipeline
+Canonical slice-based CAMRIE simulation and reconstruction pipeline.
 
-All known bugs fixed:
-- Sub-voxel method write-block scoping
-- flip_phase auto-detection (k_y trajectory walk)
-- k-space flipud before IFFT (not image-domain)
-- Separated display vs placement flips
-- Oversampling removal keeps central half
-- Trilinear interpolation index clamping
-- T2 default = large value (not zero)
+Used by the camrie-koma-pipeline command and the legacy src/MRI_pipeline.py
+compatibility wrapper. The standalone MRI_pipeline_3d.py implements a
+separate experimental volumetric workflow.
 """
 
 from __future__ import annotations
