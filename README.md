@@ -3,6 +3,40 @@
 Python tools for CAMRIE MRI reconstruction workflows using KomaMRI through
 `KomaInterface.jl`.
 
+## Pipeline entry points
+
+Use `camrie-koma-pipeline` for the packaged slice-based simulation workflow,
+including a series of slices assembled into a volume. Its Python API is:
+
+```python
+from camrie_tools.MRI_pipeline import run_pipeline
+```
+
+The similarly named files have different roles:
+
+| File | Role |
+| --- | --- |
+| `src/camrie_tools/MRI_pipeline.py` | Canonical slice-based pipeline implementation. Make changes to this workflow here. |
+| `src/MRI_pipeline.py` | Compatibility wrapper for `import MRI_pipeline` and `python src/MRI_pipeline.py`. It forwards to the packaged implementation. |
+| `src/MRI_pipeline_3d.py` | Separate experimental volumetric pipeline for 3D acquisitions. It builds one slab phantom and uses a 3D reconstruction; it is not installed as a package command. |
+| `src/camrie_tools/simulate_batch.jl` | Canonical Julia launcher used by the packaged pipeline. |
+| `src/simulate_batch.jl` | Compatibility launcher that includes the packaged Julia script. |
+
+Keep the compatibility wrappers when reorganizing the repository: existing
+scripts may still use those paths or the legacy Python import. They contain
+no independent simulation implementation.
+
+The standalone 3D pipeline has different geometry and sampling assumptions
+from the packaged slice-based pipeline. It requires `nibabel` separately and
+a compatible Julia simulation script via `--julia-script`; its historical
+`simulate_batch_final.jl` auto-detection target is not bundled in this
+repository. Treat it as an experimental workflow, not an interchangeable
+entry point for `run_pipeline`.
+
+The `camrie-reconstruction-smoke` command and the Colab smoke example also
+construct their own analytic phantom in `_reconstruction_smoke.py`; they do
+not exercise the body-model extraction in `run_pipeline`.
+
 ## Citation
 
 This project is prepared for Zenodo archiving. After the Zenodo release is

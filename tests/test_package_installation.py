@@ -6,7 +6,11 @@ can run immediately after an editable install.
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,13 +32,32 @@ class CamrieToolsInstallationTests(unittest.TestCase):
         self.assertTrue(sequence.exists())
         self.assertEqual(sequence.suffix, ".seq")
 
-    def test_root_and_packaged_julia_entrypoints_match(self) -> None:
+    @unittest.skipUnless(shutil.which("julia"), "Julia is not installed")
+    def test_root_and_packaged_julia_entrypoints_forward_arguments(self) -> None:
         root_script = REPO_ROOT / "src" / "simulate_batch.jl"
         packaged_script = REPO_ROOT / "src" / "camrie_tools" / "simulate_batch.jl"
+        arguments = ["--camrie-entrypoint-smoke", "argument with spaces"]
 
-        self.assertTrue(root_script.exists())
-        self.assertTrue(packaged_script.exists())
-        self.assertEqual(root_script.read_text(), packaged_script.read_text())
+        # Exercise both launchers outside the repository without installing
+        # KomaInterface or starting an MRI simulation.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stub = Path(tmpdir) / "KomaInterface.jl"
+            stub.write_text(
+                'module KomaInterface\n'
+                'main() = print(join(ARGS, "|"))\n'
+                'end\n',
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["JULIA_LOAD_PATH"] = os.pathsep.join([tmpdir, "@stdlib"])
+            for script in (root_script, packaged_script):
+                with self.subTest(script=script.name, directory=str(script.parent)):
+                    result = subprocess.run(
+                        [shutil.which("julia"), "--startup-file=no", str(script), *arguments],
+                        cwd=tmpdir, env=env, check=True,
+                        capture_output=True, text=True, timeout=60,
+                    )
+                    self.assertEqual(result.stdout, "|".join(arguments))
 
     def test_julia_installer_command_shape(self) -> None:
         from camrie_tools._julia import build_julia_command
