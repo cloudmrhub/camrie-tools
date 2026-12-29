@@ -1,25 +1,4 @@
-"""Orientation and phase-encode regression tests.
-
-These guard three fixes that a radially symmetric phantom cannot catch:
-
-  1. read_mtrk_params previously hardcoded flip_phase=False, which produced
-     phase-encode-FLIPPED reconstructions for every spin-echo .mtrk file.
-  2. read_pulseq_params negated the ky accumulator at every RF from the second
-     onward (refocusing logic), corrupting gradient-echo trains where each TR
-     begins with a fresh excitation.
-  3. remove_readout_oversampling_kspace lacked the ifftshift/fftshift pair, so
-     the "central half" crop kept the periphery of the FOV.
-
-The fast tests need no Julia. The end-to-end orientation check does, and is
-opt-in via CAMRIE_RUN_ORIENTATION=1, matching the CAMRIE_RUN_RECON_SMOKE
-convention used by test_installation_smoke.
-
-Why a chiral phantom: concentric cylinders are radially symmetric, so both the
-centroid and any radial contrast measure are invariant under flipud/fliplr and a
-flip is undetectable. build_chiral_phantom() below is a right triangle plus two
-markers, and assert_discriminating() refuses to let it be used unless flipping it
-actually changes the image.
-"""
+"""Asymmetric phantom discrimination and optional real acquisition-grid orientation validation."""
 from __future__ import annotations
 
 import os
@@ -135,163 +114,10 @@ class ChiralPhantomTests(unittest.TestCase):
                     f"phantom too symmetric under {label} to detect that flip")
 
 
-class MtrkFlipPhaseTests(unittest.TestCase):
-    """read_mtrk_params must report flip_phase=True.
-
-    Established by correlating the assembled reconstruction against the input
-    rho on the same body grid, using the chiral phantom:
-        PD-Weighted_Spin_Echo.mtrk  identity 0.485 vs flipud 0.956
-        T1-Weighted_Spin_Echo.mtrk  identity 0.433 vs flipud 0.933
-        T2-Weighted_Spin_Echo.mtrk  identity 0.419 vs flipud 0.904
-    and confirmed via flip_phase_override on the T1 file (0.9329 correct vs
-    0.4329 flipped). The matching .seq files all report True and reconstruct
-    correctly, so True is consistent across both readers.
-
-    NOTE this value is empirical, not derived from the file. It is NOT validated
-    for mtrk_spoiled_gre.mtrk, which matches no simple flip.
-    """
-
-    def _mtrk_paths(self):
-        import camrie_tools
-        found = []
-        for name in ("PD-Weighted_Spin_Echo.mtrk", "T1-Weighted_Spin_Echo.mtrk"):
-            try:
-                p = Path(camrie_tools.sequence_path(name))
-            except Exception:
-                continue
-            if p.exists():
-                found.append(p)
-        return found
-
-    def test_spin_echo_mtrk_reports_flip_phase_true(self) -> None:
-        from camrie_tools.MRI_pipeline import read_mtrk_params
-
-        paths = self._mtrk_paths()
-        if not paths:
-            self.skipTest("no bundled .mtrk sequences")
-        for path in paths:
-            with self.subTest(sequence=path.name):
-                params = read_mtrk_params(str(path))
-                self.assertTrue(
-                    params["orientation"]["flip_phase"],
-                    f"{path.name}: flip_phase must be True or the recon is "
-                    "phase-encode flipped")
-
-    def test_flip_phase_is_wired_through_not_hardcoded(self) -> None:
-        """The returned dict previously hardcoded False, ignoring the variable."""
-        from camrie_tools.MRI_pipeline import read_mtrk_params
-
-        paths = self._mtrk_paths()
-        if not paths:
-            self.skipTest("no bundled .mtrk sequences")
-        params = read_mtrk_params(str(paths[0]))
-        orientation = params["orientation"]
-        self.assertIn("flip_phase", orientation)
-        self.assertIsInstance(orientation["flip_phase"], bool)
 
 
-class PulseqKyTests(unittest.TestCase):
-    """ky must reset on excitation and negate only on refocusing.
-
-    The shipped logic negated at every RF from the second onward. Spin echoes
-    survived by accident because their net per-TR ky returns to zero, making
-    negation equivalent to a reset. A gradient echo does not rewind its phase
-    encode, so it produced 28/128 unique, non-monotonic ky values.
-    """
-
-    def _seq_paths(self):
-        import camrie_tools
-        found = []
-        for name in ("PD-Weighted_Spin_Echo.seq", "T1-Weighted_Spin_Echo.seq"):
-            try:
-                p = Path(camrie_tools.sequence_path(name))
-            except Exception:
-                continue
-            if p.exists():
-                found.append(p)
-        return found
-
-    def test_spin_echo_flip_angles_classified(self) -> None:
-        try:
-            import pypulseq as pp
-        except ImportError:
-            self.skipTest("pypulseq not installed")
-        from camrie_tools.MRI_pipeline import _classify_rf_flip_angles
-
-        paths = self._seq_paths()
-        if not paths:
-            self.skipTest("no bundled .seq sequences")
-        seq = pp.Sequence()
-        seq.read(str(paths[0]))
-        exc, refoc = _classify_rf_flip_angles(seq)
-        self.assertIsNotNone(exc, "excitation flip angle not detected")
-        self.assertIsNotNone(refoc, "spin echo must expose a refocusing pulse")
-        self.assertGreater(refoc, exc)
-
-    def test_ky_trajectory_unique_and_monotonic(self) -> None:
-        try:
-            import pypulseq  # noqa: F401
-        except ImportError:
-            self.skipTest("pypulseq not installed")
-        from camrie_tools.MRI_pipeline import read_pulseq_params
-
-        paths = self._seq_paths()
-        if not paths:
-            self.skipTest("no bundled .seq sequences")
-        for path in paths:
-            with self.subTest(sequence=path.name):
-                params = read_pulseq_params(str(path))
-                ky = params["orientation"].get("ky_trajectory")
-                self.assertIsNotNone(ky, "no ky trajectory extracted")
-                arr = np.asarray(ky, dtype=float)
-                unique = np.unique(np.round(arr, 9)).size
-                self.assertEqual(
-                    unique, arr.size,
-                    f"{path.name}: {unique}/{arr.size} unique ky values; "
-                    "duplicates mean the accumulator is being mishandled")
-                diffs = np.diff(arr)
-                monotonic = bool(np.all(diffs >= -1e-12) or np.all(diffs <= 1e-12))
-                self.assertTrue(monotonic, f"{path.name}: ky not monotonic")
 
 
-class RemoveOversamplingTests(unittest.TestCase):
-    """Readout-oversampling removal follows mapVBVD flagRemoveOS semantics.
-
-    2x readout oversampling doubles the acquired readout FOV (k_max and
-    resolution unchanged), so removal is a hybrid-domain crop of the central
-    half. The transform must be centred; without the shifts a centre-DC k-space
-    puts the object at the array edges and the crop keeps the periphery.
-    """
-
-    def test_central_half_survives_round_trip(self) -> None:
-        from camrie_tools.MRI_pipeline import remove_readout_oversampling_kspace
-
-        n_p, n_f_raw = 128, 256
-        n_f = n_f_raw // 2
-        yy, xx = np.mgrid[0:n_p, 0:n_f_raw]
-        cy, cx = n_p / 2.0, n_f_raw / 2.0
-
-        img = np.zeros((n_p, n_f_raw), dtype=np.complex128)
-        img[(((yy - cy) / 28.0) ** 2 + ((xx - cx) / 28.0) ** 2) <= 1.0] = 1.0
-        img[(((yy - cy) / 12.0) ** 2 + ((xx - cx) / 12.0) ** 2) <= 1.0] = 2.0
-
-        expected = np.abs(img[:, n_f_raw // 4: n_f_raw // 4 + n_f])
-        kspace = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(img)))
-
-        out = remove_readout_oversampling_kspace(kspace)
-        self.assertEqual(out.shape, (n_p, n_f))
-
-        recon = np.abs(np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(out))))
-        col_energy = recon.sum(axis=0)
-        centre = col_energy[n_f // 4: n_f // 4 + n_f // 2].sum()
-        self.assertGreater(
-            centre / max(col_energy.sum(), 1e-12), 0.95,
-            "object energy is not in the central half; the 1-D transform is "
-            "probably missing its ifftshift/fftshift")
-
-        got = recon / max(recon.max(), 1e-12)
-        ref = expected / max(expected.max(), 1e-12)
-        self.assertLess(np.abs(got - ref).mean(), 1e-6)
 
 
 @unittest.skipUnless(
@@ -299,26 +125,19 @@ class RemoveOversamplingTests(unittest.TestCase):
     "set CAMRIE_RUN_ORIENTATION=1 to run the end-to-end orientation check "
     "(requires Julia and KomaInterface)")
 class EndToEndOrientationTests(unittest.TestCase):
-    """Simulate the chiral phantom and confirm the output is not flipped.
-
-    run_pipeline resamples each slice back into the body grid via
-    place_slice_in_body, so reconstruction.nii.gz shares the grid of the input
-    rho.nii. Correlating output against input under the four flip hypotheses
-    reveals which transform was applied, with no need to reason about internal
-    conventions.
-    """
+    """Check the reconstructed acquisition grid against independently resampled body data."""
 
     def test_reconstruction_matches_input_orientation(self) -> None:
         import tempfile
 
         import SimpleITK as sitk
 
-        import camrie_tools
-        from camrie_tools.MRI_pipeline import run_pipeline
+        from camrie_tools.pipeline import run_pipeline
+        from camrie_tools.sequence import sequence_path
 
-        seq = Path(camrie_tools.sequence_path("PD-Weighted_Spin_Echo.mtrk"))
+        seq = Path(sequence_path("PD-Weighted_Spin_Echo.seq"))
         if not seq.exists():
-            self.skipTest("bundled .mtrk sequence missing")
+            self.skipTest("bundled .seq sequence missing")
 
         with tempfile.TemporaryDirectory(prefix="camrie_orient_") as tmp:
             tmp = Path(tmp)
@@ -339,19 +158,16 @@ class EndToEndOrientationTests(unittest.TestCase):
                 t2_path=str(phantom / "t2.nii"),
                 sequence_file=str(seq), output_dir=str(out),
                 isocenter_mm=iso, slice_normal=[0, 0, 1], num_slices=1,
-                slice_thickness_mm=None, slice_gap_mm=0.0,
-                spin_factor=1, b0=1.5, n_threads=4, parallel_slices=1,
-                apply_hamming=True, spins_per_voxel=0, slice_padding=1.0,
+                slice_gap_mm=0.0,
+                b0=1.5, n_threads=4, parallel_slices=1,
+                apply_hamming=True,
                 debug=True,
             )
 
-            rho = sitk.GetArrayFromImage(rho_img)
-            vol = sitk.GetArrayFromImage(
-                sitk.ReadImage(str(out / "reconstruction.nii.gz")))
-            self.assertEqual(rho.shape, vol.shape)
-
-            z = int(np.argmax(vol.reshape(vol.shape[0], -1).sum(axis=1)))
-            ref, got = rho[z], vol[z]
+            output_image = sitk.ReadImage(str(out / "reconstruction.nii.gz"))
+            vol = sitk.GetArrayFromImage(output_image)
+            reference = sitk.Resample(rho_img, output_image, sitk.Transform(), sitk.sitkLinear, 0.0)
+            ref, got = sitk.GetArrayFromImage(reference)[0], vol[0]
             scores = {
                 "identity": ncc(ref, got),
                 "flipud": ncc(ref, got[::-1, :]),

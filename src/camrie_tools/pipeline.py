@@ -1,0 +1,520 @@
+"""CAMRIE pipeline orchestration (v2): resolve -> geometry -> isochromats -> Koma simulation -> reconstruction -> NIfTI.
+
+The backend signal already includes the receiver-phase convention. Reconstruction never reapplies it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import shutil
+import sys
+import warnings
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import dataclass
+from typing import Any, Optional, Tuple, Union
+
+import matplotlib
+import numpy as np
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from camrie_tools import configuration
+from camrie_tools import cpu as cpu_module
+from camrie_tools import geometry as geometry_module
+from camrie_tools import isochromats as isochromats_module
+from camrie_tools import progress
+from camrie_tools import sampling_diagnostics as sampling_diagnostics_module
+from camrie_tools.body_model import BodyModel
+from camrie_tools.configuration import (  # noqa: F401  (re-exported public API)
+    LEGACY_PARAMETERS,
+    ResolvedConfiguration,
+    normalize_isochromat_methods,
+)
+from camrie_tools.errors import (  # noqa: F401  (re-exported public API)
+    CamrieError,
+    ConfigurationError,
+    ExportError,
+    GpuUnavailableError,
+    SequenceError,
+    SimulationError,
+    UnsupportedAcquisitionError,
+)
+from camrie_tools.reconstruction import get_reconstructor
+from camrie_tools.reconstruction import raw as raw_data
+from camrie_tools.reconstruction.readout import analyze_readout, remove_readout_oversampling
+from camrie_tools.sequence import (  # noqa: F401  (read_sequence_params is re-exported public API)
+    read_sequence_params,
+    sequence_k_extent,
+    sequence_report,
+    sequence_sha256,
+)
+from camrie_tools.simulation import run_slice_batch, save_phantom_hdf5
+
+
+BYTES_PER_CANDIDATE = 500          # peak memory while a slice is prepared (measured about 300 B; the rest is the file write)
+_OUT_OF_MEMORY = "out of memory"
+_SLICE_CONTEXT: dict = {}
+
+
+def _set_slice_context(context: dict) -> None:
+    _SLICE_CONTEXT.clear()
+    _SLICE_CONTEXT.update(context)
+
+
+def _prepare_slice(k: int) -> dict:
+    """Isochromats, diagnostics and phantom file of slice ``k``.
+
+    Runs in a worker process (numpy sampling holds the GIL, so threads would not use the cores); the randomness of a
+    slice depends only on seed and indices, so the result does not depend on the number of workers.
+    """
+    c = _SLICE_CONTEXT
+    iso_cfg = c["iso_cfg"]
+    try:
+        iso = isochromats_module.generate_isochromats(
+            c["body"], c["acquisition"], k, reference=iso_cfg.reference, methods=iso_cfg.methods,
+            parameters=iso_cfg.parameters, margin_mm=iso_cfg.margin_mm, seed=iso_cfg.seed)
+        sampling = sampling_diagnostics_module.slice_diagnostics(
+            iso, c["body"], c["acquisition"], k, reference=iso_cfg.reference, margin_mm=iso_cfg.margin_mm)
+        if c["save_isochromats"]:
+            iso.save(os.path.join(c["out"], f"isochromats_{k:03d}.npz"))
+        if len(iso) == 0:
+            return {"k": k, "path": None, "sampling": sampling, "message": None}
+        phantom = isochromats_module.write_phantom_arrays(iso)
+        phantom["name"] = f"slice_{k}"
+        path = save_phantom_hdf5(phantom, os.path.join(c["work"], f"phantom_{k:03d}.h5"))
+        return {"k": k, "path": path, "sampling": sampling,
+                "message": f"  slice {k}: {len(iso)} isochromats, total volume {iso.weight_mm3.sum():.6g} mm^3"}
+    except MemoryError:
+        return {"k": k, "path": _OUT_OF_MEMORY, "sampling": None, "message": None}
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    output_dir: str
+    reconstruction_path: str
+    complex_path: Optional[str]
+    raw_path: Optional[str]
+    resolved: Union[ResolvedConfiguration, dict]
+    geometry: Any
+    execution_backend: str
+    empty_slices: Tuple[int, ...]
+
+
+def run_pipeline(
+    *, rho_path=None, t1_path=None, t2_path=None, sequence_file=None, output_dir=None,
+    delta_w_path=None, units=None, b0=3.0, affine=None, isocenter_mm=None, slice_normal=None,
+    rotation_deg=None, translation_mm=None, num_slices=1, slice_gap_mm=0.0,
+    isochromat_reference="sequence", isochromat_method="regular", method_parameters=None,
+    margin_mm=(0.0, 0.0, 0.0), seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
+        gpu_slices=None, reconstruction="cartesian2d", apply_hamming=True, image_oversampling="remove", kspace_oversampling="retain",
+    save_complex=False, save_raw=False,
+    save_isochromats=False, debug=False, **unexpected,
+) -> PipelineResult:
+    """Simulate and reconstruct one acquisition (v2). Raises ConfigurationError, writing nothing, on any bad input.
+
+    ``**unexpected`` exists only so that removed (Legacy_Parameter) and unknown arguments are reported by name.
+    """
+    named = dict(
+        rho_path=rho_path, t1_path=t1_path, t2_path=t2_path, sequence_file=sequence_file, output_dir=output_dir,
+        delta_w_path=delta_w_path, units=units, b0=b0, affine=affine, isocenter_mm=isocenter_mm,
+        slice_normal=slice_normal, rotation_deg=rotation_deg, translation_mm=translation_mm,
+        num_slices=num_slices,
+        slice_gap_mm=slice_gap_mm, isochromat_reference=isochromat_reference,
+        isochromat_method=isochromat_method, method_parameters=method_parameters, margin_mm=margin_mm, seed=seed,
+        use_gpu=use_gpu, n_threads=n_threads, parallel_slices=parallel_slices, cpu_percent=cpu_percent,
+                gpu_slices=gpu_slices, reconstruction=reconstruction,
+        apply_hamming=apply_hamming, image_oversampling=image_oversampling, kspace_oversampling=kspace_oversampling,
+        save_complex=save_complex, save_raw=save_raw,
+        save_isochromats=save_isochromats, debug=debug)
+    raw = configuration.raw_from_api(**named, **unexpected)
+    return run_resolved(configuration.resolve(raw, "api"))
+
+
+def _acquisition_geometry(rc, seq_params, body):
+    """The prescribed AcquisitionGeometry: the matrix, FOV and slice thickness are all read from the sequence."""
+    pres = rc.prescription
+    matrix = (int(seq_params["nP"]), int(seq_params["nF"]))
+    fov = tuple(float(v) for v in seq_params["fov_mm"])
+    thickness = float(seq_params["slice_thickness_mm"])
+    affine = pres.affine
+    normal, isocenter = pres.slice_normal, pres.isocenter_mm
+    if pres.rotation_deg is not None or pres.translation_mm is not None:
+        isocenter = body.center() if isocenter is None else isocenter
+        affine = geometry_module.rotated_prescription_affine(
+            normal=(0.0, 0.0, 1.0) if normal is None else normal,
+            isocenter=isocenter,
+            translation_mm=(0.0, 0.0, 0.0) if pres.translation_mm is None else pres.translation_mm,
+            rotation_deg=(0.0, 0.0, 0.0) if pres.rotation_deg is None else pres.rotation_deg,
+            nx=matrix[1], ny=matrix[0], num_slices=pres.num_slices,
+            dx=fov[0] / matrix[1], dy=fov[1] / matrix[0],
+            slice_spacing=thickness + pres.slice_gap_mm,
+        )
+        normal, isocenter = None, None
+    return geometry_module.build_acquisition_geometry(
+        matrix=matrix, fov_mm=fov, slice_thickness_mm=thickness, slice_gap_mm=pres.slice_gap_mm,
+        num_slices=pres.num_slices, affine=affine, normal=normal, isocenter=isocenter,
+        body_center=body.center() if affine is None else None)
+
+
+def _readout_report(k, acquisition, requested_os):
+    kx = np.asarray(k, dtype=np.float64)[:, :, 0]
+    order = np.argsort(kx, axis=1, kind="stable")
+    kx = np.take_along_axis(kx, order, axis=1)
+    profile = analyze_readout(kx, acquisition.matrix[1], acquisition.voxel_mm[0] * 1e-3)
+    effective_os = profile["effective_oversampling"]
+    return {
+        **profile,
+        "nominal_matrix_Ny_Nx": list(acquisition.matrix),
+        "acquired_adc_samples_per_readout": int(kx.shape[1]),
+        "nominal_fov_readout_phase_mm": list(acquisition.fov_mm),
+        "effective_acquisition_fov_readout_mm": (
+            float(profile["effective_fov_m"]) * 1e3 if profile["effective_fov_m"] is not None else None
+        ),
+        "requested_sequence_oversampling": requested_os,
+        "effective_backend_oversampling": effective_os,
+        "backend_request_discrepancy": (
+            None if requested_os is None or effective_os is None or np.isclose(requested_os, effective_os, rtol=1e-4)
+            else f"Sequence requests {requested_os:g}x readout oversampling; trajectory measures {effective_os:g}x."
+        ),
+    }
+
+
+def _preview(path, image):
+    fig, ax = plt.subplots(figsize=(6, 6))
+    ax.imshow(np.flipud(image), cmap="gray")  # display-only flip (radiological convention)
+    fig.savefig(path, dpi=100)
+    plt.close(fig)
+
+
+def _resolve_spacing(rc, iso_cfg, acquisition, verbose=True):
+    """Resolve ``spacing_mm: auto`` and warn about a coherent lattice that is too coarse for the sequence.
+
+    Returns the IsochromatsConfig to use, the auto-spacing report (or None) and the warnings (printed and written to
+    ``sampling_report.json``). The warning needs the gradient moments of a Pulseq file; without them it is skipped.
+    """
+    parameters = iso_cfg.parameters
+    voxel_mm = (acquisition.voxel_mm[0], acquisition.voxel_mm[1], acquisition.slice_thickness_mm)
+    auto = parameters.get("spacing_mm") == isochromats_module.AUTO
+    if not auto and isochromats_module.lattice_spacing_mm(iso_cfg.methods, parameters, voxel_mm) is None:
+        return iso_cfg, None, []
+    try:
+        k_extent = sequence_k_extent(rc.acquisition.sequence)
+    except SequenceError:
+        if auto:
+            raise
+        return iso_cfg, None, []
+    parameters, report = isochromats_module.resolve_auto_spacing(parameters, k_extent, voxel_mm)
+    warnings_ = isochromats_module.aliasing_warnings(iso_cfg.methods, parameters, k_extent, voxel_mm)
+    if report:
+        report["warnings"] = warnings_
+    if verbose and report:
+        print("  Auto spacing: " + " x ".join(f"{d:.3g}" for d in report["spacing_mm"]) + " mm (readout, phase, slice) from "
+              "the largest gradient moments " + ", ".join(f"{k:.0f}" for k in k_extent) + " 1/m")
+    for message in warnings_ if verbose else ():
+        print(f"  WARNING: {message}", file=sys.stderr)
+    return dataclasses.replace(iso_cfg, parameters=parameters), report, warnings_
+
+
+def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
+    """Run a ResolvedConfiguration (shared by the API and the CLI)."""
+    seq_params = read_sequence_params(rc.acquisition.sequence)     # SequenceError names the file and the reason
+    bm = rc.body_model
+    body = BodyModel.from_files(bm.rho, bm.t1, bm.t2, bm.delta_w, units=bm.units, b0=rc.acquisition.b0)
+    acquisition = _acquisition_geometry(rc, seq_params, body)
+    default_geometry_sources = {"matrix": "sequence", "fov_mm": "sequence", "slice_thickness_mm": "sequence"}
+    resolved_details = dict(rc.resolved or {})
+    iso_cfg = rc.isochromats
+    iso_cfg, auto_spacing, spacing_warnings = _resolve_spacing(rc, iso_cfg, acquisition)
+    resolved_details["isochromat_spacing_auto"] = auto_spacing
+    # How much memory preparing one slice needs decides how many slices are prepared at the same time.
+    estimate = isochromats_module.estimate_candidates(
+        body, acquisition, reference=iso_cfg.reference, methods=iso_cfg.methods, parameters=iso_cfg.parameters,
+        margin_mm=iso_cfg.margin_mm)
+    slice_bytes = estimate * BYTES_PER_CANDIDATE if estimate else None
+    workers = cpu_module.resolve_workers(rc.execution, acquisition.num_slices, slice_bytes=slice_bytes)
+    print(f"  CPU: {workers['threads']} simulation thread(s) and {workers['prepare_workers']} preparation worker(s) "
+          f"({workers['cpus_available']} core(s) available, {workers['cpu_percent']:g}% allowed)")
+    if estimate:
+        print(f"  Sampling: about {estimate:,} candidate isochromats per slice (roughly "
+              f"{slice_bytes / 1e9:.1f} GB of memory per slice while it is prepared)")
+        memory = workers["memory_available_bytes"]
+        if workers["prepare_workers_source"] == "memory":
+            print(f"  Memory: {memory / 1e9:.1f} GB available, so {workers['prepare_workers']} slice(s) are prepared "
+                  f"at a time")
+        if memory and slice_bytes > 0.9 * memory:
+            print(f"  WARNING: one slice may not fit in the {memory / 1e9:.1f} GB of available memory; use a larger "
+                  f"spacing, fewer samples per voxel or a smaller margin", file=sys.stderr)
+    sequence_resolution = resolved_details.get("sequence_resolution", {})
+    geometry_sources = (
+        sequence_resolution.get("acquisition_geometry_sources", default_geometry_sources)
+        if isinstance(sequence_resolution, dict) else default_geometry_sources
+    )
+    resolved_details.update({
+        "acquisition_geometry": acquisition.to_dict(),
+        "acquisition_geometry_sources": geometry_sources,
+        "sequence_metadata": seq_params,
+        "execution_workers": workers,
+    })
+    rc = dataclasses.replace(rc, resolved=resolved_details)
+    domain_extent = [acquisition.fov_mm[0] + 2 * iso_cfg.margin_mm[0], acquisition.fov_mm[1] + 2 * iso_cfg.margin_mm[1],
+                     acquisition.slice_thickness_mm + 2 * iso_cfg.margin_mm[2]]
+    isochromats_module.check_parameters_fit(iso_cfg.parameters, domain_extent)
+
+    out = rc.output.dir
+    try:
+        os.makedirs(out, exist_ok=True)
+        configuration.save_yaml(rc, os.path.join(out, "resolved_config.yaml"))
+        with open(os.path.join(out, "sequence_report.json"), "w") as handle:
+            json.dump(sequence_report(rc.acquisition.sequence), handle, indent=2)
+    except OSError as exc:
+        raise CamrieError(f"cannot write the run files in {out}: {exc}") from exc
+    work = os.path.join(out, "_work")
+    os.makedirs(work, exist_ok=True)
+    n_slices = acquisition.num_slices
+
+    sampling_by_slice = {}
+    prepare_bar = progress.ProgressBar(n_slices, "Preparing slices", "slice")
+
+    _set_slice_context({"body": body, "acquisition": acquisition, "iso_cfg": iso_cfg, "out": out, "work": work,
+                        "save_isochromats": rc.output.save_isochromats})
+
+    def collect(result):
+        if result["path"] is not _OUT_OF_MEMORY:
+            sampling_by_slice[result["k"]] = result["sampling"]
+            if result["message"]:
+                prepare_bar.say(result["message"])
+            prepare_bar.update()
+        return result["k"], result["path"]
+
+    with prepare_bar:
+        results = {}
+        if workers["prepare_workers"] <= 1:
+            for k in range(n_slices):
+                results[k] = _prepare_slice(k)
+                collect(results[k])
+        else:
+            try:
+                with ProcessPoolExecutor(max_workers=workers["prepare_workers"], initializer=_set_slice_context,
+                                         initargs=(dict(_SLICE_CONTEXT),)) as pool:
+                    for result in pool.map(_prepare_slice, range(n_slices)):
+                        results[result["k"]] = result
+                        collect(result)
+            except BrokenProcessPool:
+                # A worker was killed (usually out of memory): the slices not finished are redone one at a time.
+                for k in range(n_slices):
+                    if k not in results or results[k]["path"] is _OUT_OF_MEMORY:
+                        results[k] = {"k": k, "path": _OUT_OF_MEMORY, "sampling": None, "message": None}
+        prepared = [(k, results[k]["path"]) for k in range(n_slices)]
+        retry = [k for k, path in prepared if path is _OUT_OF_MEMORY]
+        if retry:
+            # Slices that did not fit next to the others are tried again one at a time.
+            prepare_bar.say(f"  Not enough memory to prepare slice(s) {retry} in parallel; preparing them one at a time")
+            redone = {}
+            for k in retry:
+                result = _prepare_slice(k)
+                if result["path"] is _OUT_OF_MEMORY:
+                    raise SimulationError(
+                        f"not enough memory to prepare slice {k}"
+                        + (f" (about {estimate:,} candidate isochromats)" if estimate else "")
+                        + ": use a larger isochromat spacing, fewer samples per voxel or a smaller margin, or free memory"
+                    )
+                redone[k] = collect(result)
+            prepared = [redone.get(k, (k, path)) if path is _OUT_OF_MEMORY else (k, path) for k, path in prepared]
+    sampling_slices = [sampling_by_slice[k] for k in sorted(sampling_by_slice)]
+    with open(os.path.join(out, "sampling_report.json"), "w") as handle:
+        json.dump({"reference": iso_cfg.reference, "methods": list(iso_cfg.methods),
+                   "parameters": dict(iso_cfg.parameters), "seed": iso_cfg.seed, "margin_mm": list(iso_cfg.margin_mm),
+                   "spacing_auto": auto_spacing, "warnings": spacing_warnings,
+                   "slices": sampling_slices, "summary": sampling_diagnostics_module.summarize(sampling_slices)},
+                  handle, indent=2)
+    valid = [(k, path) for k, path in prepared if path is not None]
+    empty = tuple(k for k, path in prepared if path is None)
+    if not valid:
+        raise SimulationError("no isochromats in any slice")
+
+    sim_dirs = [os.path.join(work, f"sim_{k:03d}") for k, _ in valid]
+    batch = run_slice_batch(
+        rc.acquisition.sequence, [p for _, p in valid], sim_dirs, b0=rc.acquisition.b0,
+        use_gpu=rc.execution.device == "gpu", n_threads=workers["threads"],
+        parallel=rc.execution.gpu_slices if rc.execution.device == "gpu" else 1,
+        expected_sha256=sequence_sha256(rc.acquisition.sequence))
+
+    backend = batch.backend
+    from camrie_tools import __version__
+
+    rc = dataclasses.replace(rc, run_record={
+        "camrie_version": __version__, "sequence_sha256": sequence_sha256(rc.acquisition.sequence),
+        "execution_backend": backend, "empty_slices": list(empty), "slice_batch_id": batch.batch_id,
+        "koma_versions": batch.report["koma_versions"]})
+    configuration.save_yaml(rc, os.path.join(out, "resolved_config.yaml"))
+    shape = batch.kspace[0].shape
+    signal = np.zeros((n_slices,) + shape, dtype=np.complex128)
+    for (index, _), data in zip(valid, batch.kspace):
+        if data.shape != shape:
+            raise SimulationError("slice signals have inconsistent acquisition shapes")
+        signal[index] = data
+    try:
+        with np.load(batch.trajectory_path, allow_pickle=False) as trajectory:
+            k = trajectory['k'].reshape(shape + (3,))
+            t_adc = trajectory['t']
+        with open(batch.events_path, encoding='utf-8') as handle:
+            events = json.load(handle)
+    except (OSError, ValueError, KeyError) as exc:
+        raise SimulationError(f"missing or inconsistent trajectory/events: {exc}") from exc
+    report = sequence_report(rc.acquisition.sequence)
+    requested_os = report["encoding"]["readout_os_requested"]["value"]
+    readout_report = _readout_report(k, acquisition, requested_os)
+    if readout_report["effective_backend_oversampling"] is not None:
+        report["encoding"]["readout_os_effective"] = {
+            "value": readout_report["effective_backend_oversampling"], "source": "derived"
+        }
+    report["readout"] = readout_report
+    raw_path = None
+    if rc.output.save_raw:
+        raw_path = raw_data.save(os.path.join(out, 'raw_data.npz'), signal=signal, k=k, t_adc=t_adc,
+                    geometry=acquisition, events=events, encoding=report['encoding'],
+                    sequence_sha256=report['sha256'], resolved=rc.to_dict(), empty_slices=empty,
+                    readout=readout_report)
+    final, complex_path, findings = _reconstruct_outputs(
+        signal, k, events, acquisition, out, rc.reconstruction.module, rc.reconstruction.filter,
+        rc.output.save_complex, rc.reconstruction.image_oversampling, rc.reconstruction.kspace_oversampling)
+    report['reconstruction'] = findings
+    report["readout"]["image_oversampling_choice"] = rc.reconstruction.image_oversampling
+    report["readout"]["kspace_oversampling_choice"] = rc.reconstruction.kspace_oversampling
+    with open(os.path.join(out, 'sequence_report.json'), 'w') as handle:
+        json.dump(report, handle, indent=2)
+    if not rc.output.debug:
+        try:
+            shutil.rmtree(work)
+        except OSError as exc:
+            warnings.warn(f"Outputs are complete; intermediate cleanup failed at {work}: {exc}", RuntimeWarning)
+    return PipelineResult(out, final, complex_path, raw_path, rc, acquisition, backend, empty)
+
+
+def _reconstruct_outputs(signal, k, events, acquisition, out, module, filter, save_complex,
+                         image_oversampling="remove", kspace_oversampling="retain"):
+    """Validate and calculate every slice before writing any reconstruction output."""
+    import SimpleITK as sitk
+    if image_oversampling not in configuration.OVERSAMPLING_CHOICES:
+        raise ConfigurationError(f"image_oversampling: expected one of {configuration.OVERSAMPLING_CHOICES}")
+    if kspace_oversampling not in configuration.OVERSAMPLING_CHOICES:
+        raise ConfigurationError(f"kspace_oversampling: expected one of {configuration.OVERSAMPLING_CHOICES}")
+    rec = get_reconstructor(module)
+    findings = rec.check_supported(events, k, acquisition.matrix)
+    spacing = tuple(v * 1e-3 for v in acquisition.voxel_mm)
+    acquired_data = [rec.assemble_cartesian(item, k) for item in signal]
+    _raw_k, raw_kx, _raw_ky = acquired_data[0]
+    readout = analyze_readout(raw_kx, acquisition.matrix[1], spacing[0])
+    ny, nominal_nx = acquisition.matrix
+    acquired_nx = signal.shape[-1]
+    retained = image_oversampling == "retain" and readout["physical_oversampling"]
+    output_nx = acquired_nx if retained else nominal_nx
+    output_matrix = (ny, output_nx)
+    image_removal = None
+    if image_oversampling == "remove":
+        image_results = []
+        removal_statuses = []
+        for item in signal:
+            result, removal_status = rec.reconstruct_without_readout_oversampling(
+                item, k, output_matrix, spacing, filter)
+            image_results.append(result)
+            removal_statuses.append(removal_status)
+        if any(status != removal_statuses[0] for status in removal_statuses[1:]):
+            raise SimulationError("readout oversampling removal status differs between slices")
+        results = image_results
+        image_removal = removal_statuses[0]
+    else:
+        results = [rec.reconstruct(item, k, output_matrix, spacing, filter) for item in signal]
+    volume = np.stack([r.image for r in results]).astype(np.complex64)
+    output_geometry = geometry_module.resized_readout_geometry(acquisition, output_nx)
+    findings["readout"] = readout
+    findings["image_oversampling"] = {
+        "requested": image_oversampling, "applied": bool(retained),
+        "output_matrix_Ny_Nx": list(output_matrix),
+        "output_fov_readout_phase_mm": list(output_geometry.fov_mm),
+        "note": (
+            "Measured readout oversampling retained at nominal voxel spacing using the native trajectory."
+            if retained else
+            image_removal["image_note"]
+            if image_removal is not None else
+            "Nominal image extent requested; acquired samples were reconstructed on the nominal grid."
+            if readout["physical_oversampling"] else
+            "Nominal image geometry used; no physically consistent readout oversampling was established."
+        ),
+    }
+    if image_removal is not None:
+        findings["image_oversampling"]["removal"] = image_removal
+    os.makedirs(out, exist_ok=True)
+    final = geometry_module.write_nifti(np.abs(volume), output_geometry, os.path.join(out, 'reconstruction.nii.gz'))
+    complex_path = geometry_module.write_nifti(volume, output_geometry, os.path.join(out, 'reconstruction_complex.nii.gz')) \
+        if save_complex else None
+    # Frequency-space output has index coordinates; never attach the patient-space image affine.
+    acquired_kspace = np.stack([data[0] for data in acquired_data]).astype(np.complex64)
+    acquired_axes = {'units': '1/m', 'representation': 'acquired', 'order': 'slice,ascending_ky,ascending_kx',
+                     'kx': acquired_data[0][1].tolist(), 'ky': acquired_data[0][2].tolist()}
+    sitk.WriteImage(sitk.GetImageFromArray(acquired_kspace), os.path.join(out, 'kspace_acquired.nii.gz'))
+    with open(os.path.join(out, 'kspace_acquired_axes.json'), 'w') as handle:
+        json.dump(acquired_axes, handle)
+    if kspace_oversampling == "remove":
+        processed = [remove_readout_oversampling(data[0], data[1], nominal_nx, spacing[0])
+                     for data in acquired_data]
+        selected_kspace = np.stack([item[0] for item in processed]).astype(np.complex64)
+        selected_kx = processed[0][1]
+        kspace_status = processed[0][2]
+        representation = "derived" if kspace_status["processed"] else "acquired"
+        if any(item[2] != kspace_status for item in processed[1:]):
+            raise SimulationError("readout oversampling status differs between slices")
+    else:
+        selected_kspace = acquired_kspace
+        selected_kx = acquired_data[0][1]
+        representation = "acquired"
+        kspace_status = {
+            "state": readout["state"], "requested": "retain", "processed": False,
+            "acquired_samples": int(acquired_nx), "output_samples": int(acquired_nx),
+            "effective_oversampling": readout["effective_oversampling"],
+        }
+    if representation == "derived":
+        sitk.WriteImage(sitk.GetImageFromArray(selected_kspace), os.path.join(out, 'kspace_processed.nii.gz'))
+    sitk.WriteImage(sitk.GetImageFromArray(selected_kspace), os.path.join(out, 'kspace.nii.gz'))
+    selected_axes = {'units': '1/m', 'representation': representation,
+                     'order': 'slice,ascending_ky,ascending_kx', 'kx': selected_kx.tolist(),
+                     'ky': acquired_data[0][2].tolist(), 'oversampling': kspace_status}
+    with open(os.path.join(out, 'kspace_axes.json'), 'w') as handle:
+        json.dump(selected_axes, handle)
+    findings["kspace_oversampling"] = kspace_status
+    for index, image in enumerate(volume):
+        _preview(os.path.join(out, f'recon_{index:03d}.png'), np.abs(image))
+    with open(os.path.join(out, 'series_spec.json'), 'w') as handle:
+        json.dump(geometry_module.series_spec_dict(output_geometry), handle, indent=2)
+    with open(os.path.join(out, 'acquisition_geometry.json'), 'w') as handle:
+        json.dump(acquisition.to_dict(), handle, indent=2)
+    with open(os.path.join(out, 'reconstruction_geometry.json'), 'w') as handle:
+        json.dump(output_geometry.to_dict(), handle, indent=2)
+    with open(os.path.join(out, 'reconstruction_report.json'), 'w') as handle:
+        json.dump(findings, handle, indent=2)
+    return final, complex_path, findings
+
+
+def reconstruct_raw(raw, output_dir, *, reconstruction=None, filter=None, save_complex=None,
+                    image_oversampling=None, kspace_oversampling=None):
+    """Reconstruct without Julia; omitted options inherit the archived run settings."""
+    arrays, metadata, acquisition = raw_data.load(raw)
+    saved = metadata['resolved_configuration']
+    reconstruction = saved.get('reconstruction', {}).get('module', 'cartesian2d') if reconstruction is None else reconstruction
+    filter = saved.get('reconstruction', {}).get('filter', 'hamming') if filter is None else filter
+    save_complex = saved.get('output', {}).get('save_complex', False) if save_complex is None else save_complex
+    image_oversampling = saved.get('reconstruction', {}).get('image_oversampling', 'remove') \
+        if image_oversampling is None else image_oversampling
+    kspace_oversampling = saved.get('reconstruction', {}).get('kspace_oversampling', 'retain') \
+        if kspace_oversampling is None else kspace_oversampling
+    if filter not in ('none', 'hamming'):
+        raise ConfigurationError(f"filter: {filter!r}; accepted values are hamming and none")
+    final, complex_path, _ = _reconstruct_outputs(arrays['signal'], arrays['k'], metadata['events'], acquisition,
+                                                 output_dir, reconstruction, filter, save_complex,
+                                                 image_oversampling, kspace_oversampling)
+    return PipelineResult(str(output_dir), final, complex_path, os.fspath(raw), metadata['resolved_configuration'],
+                          acquisition, 'raw', tuple(metadata['empty_slices']))

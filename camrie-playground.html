@@ -1,0 +1,3439 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAMRIE Tools CLI playground</title>
+  <script>
+    const page = window.location.pathname.replace(/\/$/, '');
+    if (page === '/experiments') {
+      document.documentElement.classList.add('experiments-mode');
+      document.title = 'CAMRIE Tools Batch Experiments';
+    } else if (page === '/library') {
+      document.documentElement.classList.add('library-mode');
+      document.title = 'CAMRIE Tools Library';
+    } else if (page === '/reconstruct') {
+      document.documentElement.classList.add('reconstruct-mode');
+      document.title = 'CAMRIE Tools Reconstruction';
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #182a35;
+      --muted: #536774;
+      --line: #dce4e8;
+      --accent: #087c79;
+      --background: #f3f6f7;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--ink); font: 14px/1.5 system-ui, Segoe UI, sans-serif; }
+    header { padding: 22px max(20px, calc((100vw - 1180px) / 2)); background: #142f3a; color: white; }
+    header h1 { margin: 0 0 4px; font-size: 25px; }
+    header p { margin: 0; color: #c0d4d8; }
+    .page-nav { display: flex; gap: 8px; margin-top: 14px; }
+    .page-nav a { padding: 6px 10px; border: 1px solid #6f8991; border-radius: 7px; color: white; text-decoration: none; }
+    .page-nav a:hover, .page-nav a:focus { background: #294a55; }
+    html.experiments-mode .single-only,
+    html.library-mode .single-only,
+    html.reconstruct-mode .single-only,
+    html:not(.experiments-mode) .experiments-only { display: none !important; }
+    html:not(.library-mode) .library-only { display: none !important; }
+    html:not(.reconstruct-mode) .reconstruct-only { display: none !important; }
+    html.library-mode #form > section:not(.library-only), html.library-mode aside { display: none !important; }
+    html.reconstruct-mode #form > section:not(.reconstruct-only) { display: none !important; }
+    html.library-mode main { grid-template-columns: minmax(0, 1fr); max-width: 980px; }
+    .library-link { display: inline-block; margin-top: 4px; font-weight: 600; }
+    .batch-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px; margin: 8px 0; }
+    .batch-choices label { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; font-weight: 500; }
+    html.experiments-mode main { grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr); }
+    html.experiments-mode aside { max-height: calc(100vh - 24px); overflow-y: auto; }
+    .batch-builder { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+    .batch-builder .steps { margin: 4px 0 10px; padding-left: 20px; }
+    main { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(330px, 1fr); gap: 18px; max-width: 1220px; margin: auto; padding: 20px; align-items: start; }
+    section, aside { margin-bottom: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+    h2 { margin: 0 0 11px; font-size: 17px; }
+    h3 { margin: 15px 0 7px; font-size: 14px; }
+    p { margin: 6px 0 11px; }
+    label { display: block; min-width: 0; font-size: 13px; font-weight: 600; }
+    input, select, textarea { width: 100%; min-width: 0; padding: 8px; border: 1px solid #b8c7cc; border-radius: 6px; background: white; color: inherit; font: inherit; }
+    input[type="checkbox"], input[type="radio"] { width: auto; margin: 0 6px 0 0; accent-color: var(--accent); }
+    input[type="file"] { padding: 5px; font-size: 12px; }
+    input:focus, select:focus, textarea:focus { outline: 2px solid #86c6c2; outline-offset: 1px; }
+    textarea, pre { font: 12px/1.5 ui-monospace, Consolas, monospace; }
+    textarea { min-height: 82px; resize: vertical; }
+    button { padding: 8px 11px; border: 1px solid #b6c8ce; border-radius: 7px; background: white; color: var(--ink); font: 600 13px system-ui; cursor: pointer; }
+    button.primary { border-color: var(--accent); background: var(--accent); color: white; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+    .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .full { grid-column: 1 / -1; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .choice { display: flex; align-items: center; padding: 9px; border: 1px solid var(--line); border-radius: 7px; font-weight: 500; }
+    .muted, small, .help { color: var(--muted); font-size: 12px; font-weight: 400; }
+    .info { margin: 9px 0; padding: 10px 12px; border-radius: 7px; background: #edf5f5; color: #315b60; overflow-wrap: anywhere; }
+    .warn { background: #fff4e2; color: #885314; }
+    .err { background: #fff0ed; color: #a32b22; }
+    .ok { background: #e6f4ea; color: #176339; }
+    .metric { padding: 9px; border-radius: 6px; background: #f2f6f7; overflow-wrap: anywhere; }
+    .metric b { display: block; font-size: 15px; }
+    .method { display: block; padding: 8px; border: 1px solid var(--line); border-radius: 7px; font-weight: 500; }
+    .method small { display: block; margin-left: 20px; }
+    .method-param { margin: 0; }
+    .batch-run-list { display: grid; gap: 8px; margin-top: 10px; }
+    .batch-run { padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: #f8fafb; }
+    .experiment-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 12px; }
+    .experiment-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+    .experiment-card img { display: block; width: 100%; max-height: 360px; object-fit: contain; background: #152b35; }
+    .sequence-plot img { display: block; width: 100%; max-height: 560px; object-fit: contain; background: #fff; }
+    .body-preview { margin: 10px 0; }
+    .body-preview img { display: block; width: 100%; max-height: 460px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+    .experiment-card pre { max-height: 300px; margin: 6px 0; }
+    .experiment-card h3 { margin-top: 0; overflow-wrap: anywhere; }
+    .experiment-card .info { margin-bottom: 8px; }
+    aside { position: sticky; top: 12px; min-width: 0; }
+    pre { max-height: 420px; overflow: auto; padding: 13px; border-radius: 8px; background: #152b35; color: #e3f5f2; white-space: pre-wrap; overflow-wrap: anywhere; }
+    details { margin-top: 12px; padding-top: 9px; border-top: 1px solid var(--line); }
+    summary { font-weight: 600; cursor: pointer; }
+    [hidden] { display: none !important; }
+    footer { max-width: 1220px; margin: auto; padding: 0 20px 24px; color: var(--muted); font-size: 12px; }
+    code { font-family: ui-monospace, Consolas, monospace; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { position: static; } }
+    @media (max-width: 520px) { .grid, .three { grid-template-columns: 1fr; } main { padding: 10px; } section, aside { padding: 13px; } .full { grid-column: auto; } }
+    .spinner { display: inline-block; width: 16px; height: 16px; margin-left: 8px; vertical-align: -2px; border: 2px solid #c5d6d8; border-top-color: #1d6f78; border-radius: 50%; animation: spin .8s linear infinite; }
+    .spinner[hidden] { display: none; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CAMRIE Tools <span class="single-only" style="font-weight:400;color:#a9d2ce">/ CLI playground</span><span class="experiments-only" style="font-weight:400;color:#a9d2ce">/ Batch experiments</span><span class="library-only" style="font-weight:400;color:#a9d2ce">/ Library</span><span class="reconstruct-only" style="font-weight:400;color:#a9d2ce">/ Reconstruction</span></h1>
+    <p class="single-only">Select a sequence and a body model from the library and configure one CAMRIE run. Simulations run from your terminal.</p>
+    <p class="experiments-only">Keep the acquisition and prescription fixed, compare isochromat sampling variants, and run them sequentially.</p>
+    <p class="library-only">Add and preview the sequences and body models that the Single run and Batch experiments pages select from.</p>
+    <p class="reconstruct-only">Reconstruct a saved raw archive again with other reconstruction settings, without Julia or the original inputs.</p>
+    <nav class="page-nav" aria-label="Configurator pages">
+      <a href="/">Single run</a>
+      <a href="/experiments">Batch experiments</a>
+      <a href="/reconstruct">Reconstruction</a>
+      <a href="/library">Library</a>
+    </nav>
+  </header>
+  <main>
+    <div id="form">
+      <section id="loadCommandSection">
+        <h2>Load an existing command or configuration</h2>
+        <p class="muted">Paste a <code>camrie run</code> command, or a configuration (the <code>experiment.yaml</code> this page downloads, or the <code>resolved_config.yaml</code> a run wrote), or choose the file. Its values fill the fields below so you can edit them<span class="experiments-only">: on the Batch page they become the base configuration, and you choose what to vary in the batch builder on the right</span>.</p>
+        <textarea id="pasteCommand" rows="4" placeholder="camrie run --rho '.../rho.nii.gz' --t1 ... --sequence '...' --b0 3 ...   or   body_model: ..."></textarea>
+        <div class="row">
+          <button type="button" id="applyCommand">Fill form from command or configuration</button>
+          <label class="choice">Load a configuration file <input id="loadConfigFile" type="file" accept=".yaml,.yml,.json"></label>
+        </div>
+        <div id="pasteStatus" class="info" role="status" hidden></div>
+      </section>
+      <section id="sequenceSection">
+        <h2>1. Sequence and encoded geometry <span id="busySpinner" class="spinner" hidden role="progressbar" aria-label="Reading sequence"></span></h2>
+        <p class="muted">Select a sequence from the library. The configurator reads it with the installed camrie-tools reader and fills in the path used by the command. Add or preview sequences on the <a href="/library">Library page</a>.</p>
+        <div class="grid">
+          <label class="full">Sequence from the library
+            <select id="sequenceLibrary"><option value="">Loading the sequence library…</option></select>
+          </label>
+          <input id="bundledSequence" type="hidden" value="">
+          <input id="inputBaseDirectory" type="hidden" value="">
+          <label class="full">Terminal working directory (optional; command changes to this directory first)
+            <input id="workingDirectory" placeholder="C:\Users\you\PROJECTS\camrie-tools">
+          </label>
+        </div>
+        <div id="sequenceOutsideLibrary" class="info warn" hidden>This sequence is not in the library (for example it came from a pasted command). Add it on the Library page to select it here.</div>
+        <div hidden>
+          <input id="sequenceFile" type="file" accept=".seq,.mtrk">
+          <input id="sequence">
+        </div>
+        <div id="pathStatus" class="info" role="status">Relative paths are interpreted after the optional working-directory change.</div>
+        <div id="sequenceStatus" class="info" role="status">Select a sequence to read its explicit metadata and available acquisition events.</div>
+        <div class="sequence-plot">
+          <h3>Selected Pulseq sequence diagram</h3>
+          <div id="sequencePlotStatus" class="info" role="status">Choose a .seq file to plot RF, gradient, and ADC events.</div>
+          <img id="sequencePlot" alt="Pulseq sequence diagram showing RF, gradient, and ADC events" hidden>
+        </div>
+        <div class="grid three">
+          <div class="metric"><small>Nominal matrix (phase × readout)</small><b id="metricMatrix">Unknown</b><small id="sourceMatrix">No sequence selected</small></div>
+          <div class="metric"><small>Maximum acquired ADC samples per profile</small><b id="metricRaw">Unknown</b><small id="sourceRaw">No sequence selected</small></div>
+          <div class="metric"><small>Phase profiles</small><b id="metricNP">Unknown</b><small id="sourceNP">No sequence selected</small></div>
+          <div class="metric"><small>FOV (readout × phase)</small><b id="metricFov">Unknown</b><small id="sourceFov">No sequence selected</small></div>
+          <div class="metric"><small>Slice thickness</small><b id="metricThickness">Unknown</b><small id="sourceThickness">No sequence selected</small></div>
+          <div class="metric"><small>Nominal spatial resolution</small><b id="metricResolution">Unknown</b><small>Derived from FOV and nominal matrix</small></div>
+          <div class="metric"><small>Requested readout oversampling</small><b id="metricRequested">Unknown</b><small id="sourceRequested">No sequence selected</small></div>
+          <div class="metric"><small>Trajectory-inferred readout oversampling</small><b id="metricInferred">Unknown</b><small id="sourceInferred">No physical estimate imported</small></div>
+          <div class="metric"><small>Acquired readout FOV from trajectory</small><b id="metricAcquiredFov">Unknown</b><small id="sourceAcquiredFov">No physical estimate imported</small></div>
+          <div class="metric"><small>Effective backend oversampling</small><b id="metricEffective">Unknown</b><small id="sourceEffective">Not established by file metadata</small></div>
+        </div>
+        <div class="info" role="note">The matrix (Ny × Nx), the readout oversampling, the FOV and the slice thickness are always read from the sequence file (or, for Pulseq, inferred from its ADC trajectory). They cannot be entered; a sequence that does not encode them cannot be run.</div>
+        <div class="grid">
+          <label>B0 (T)<input id="b0" type="number" min="0" step="any" value="3"></label>
+        </div>
+        <div id="resolution" class="info">Nominal resolution appears once the sequence has been inspected; slice thickness is shown separately.</div>
+        <details>
+          <summary>Authoritative Python inspection and metadata import</summary>
+          <p class="muted">Usually optional: the browser reads Pulseq definitions/ADC blocks and MTRK JSON directly. Run this command in <code>koma</code> only when browser parsing is unavailable or ambiguous. It reports file/derived sources and keeps unknown quantities as null.</p>
+          <pre id="inspectCommand"></pre>
+          <button type="button" data-copy="inspectCommand">Copy inspection command</button>
+          <label class="full">Paste the complete <code>read_sequence_params</code> JSON result
+            <textarea id="metadataJson" placeholder='{"nP":128,"nF":null,"fov_mm":[300,300],"source":{...},"missing":[...]}'></textarea>
+          </label>
+          <button type="button" id="importMetadata">Import inspected metadata</button>
+        </details>
+      </section>
+
+      <section id="bodySection">
+        <h2>2. Body model</h2>
+        <p class="muted">Select a prepared body model from the library. Add, create or preview body models on the <a href="/library">Library page</a>.</p>
+        <div class="grid">
+          <label class="full">Body model from the library
+            <select id="bodyLibrary"><option value="">Loading body models…</option></select>
+          </label>
+        </div>
+        <div id="diskFolderSlot"></div>
+        <div id="bodyLibraryNotice" class="info warn" hidden></div>
+        <div id="bodyOutsideLibrary" class="info warn" hidden>These maps are not a body model of the library (for example they came from a pasted command). Add them to the library on the Library page to select them here.</div>
+        <div id="bodyNoDwNotice" class="info warn" hidden>
+          <span>The body model <strong id="bodyNoDwName"></strong> has an off-resonance map (<code>delta_w</code>) that this run does not use. Without it, off-resonance effects such as the fat chemical shift are not simulated, which changes the contrast.</span>
+          <button type="button" id="bodyUseDw">Use the off-resonance map</button>
+        </div>
+        <div id="bodyPreviewBox" class="body-preview" hidden>
+          <div id="bodyInfo" class="info"></div>
+          <div id="bodyPreviewStatus" class="info" hidden></div>
+          <img id="bodyPreview" alt="Axial, coronal and sagittal slices through each tissue map" hidden>
+        </div>
+        <div id="mapFields" hidden>
+          <div id="mapInputs" class="grid"></div>
+        </div>
+      </section>
+
+      <section id="libraryPage" class="library-only">
+        <h2>Sequences</h2>
+        <p class="muted">Pulseq <code>.seq</code> files in the sequence library folder (<code>playground_sequences/</code>). The Single run and Batch experiments pages select from this list. Pulseq's <a href="https://github.com/pulseq/pulseq/tree/master/tests" target="_blank" rel="noreferrer">test directory</a> has fixtures; not all are complete imaging acquisitions, and CAMRIE rejects the ones it cannot reconstruct.</p>
+        <div class="grid">
+          <label class="full">Sequence in the library
+            <select id="libSequenceSelect"><option value="">Loading the sequence library…</option></select>
+          </label>
+        </div>
+        <div class="sequence-plot">
+          <div id="libSequencePlotStatus" class="info" role="status">Choose a sequence to plot its RF, gradient and ADC events.</div>
+          <img id="libSequencePlot" alt="Pulseq sequence diagram showing RF, gradient, and ADC events" hidden>
+        </div>
+        <details>
+          <summary>Add a sequence to the library</summary>
+          <p class="muted">Choose a Pulseq <code>.seq</code> file. It is copied into the library; an existing name is never overwritten.</p>
+          <div class="grid">
+            <label>Pulseq file<input id="sequenceAddFile" type="file" accept=".seq"></label>
+            <label>Name (optional, defaults to the file name)<input id="sequenceAddName" placeholder="my-sequence.seq" autocomplete="off"></label>
+          </div>
+          <p><button type="button" id="sequenceAddButton">Add to library</button></p>
+          <div id="sequenceAddStatus" class="info" role="status" hidden></div>
+        </details>
+
+        <h2 style="margin-top:26px">Body models</h2>
+        <p class="muted">One sub-folder per model in the library folder, holding <code>rho</code>, <code>t1</code>, <code>t2</code> and optionally <code>delta_w</code> NIfTI files (<code>.nii</code> or <code>.nii.gz</code>, any letter case). An optional <code>body_model.json</code> sets the units and a description. Everything added here appears on the Single run and Batch experiments pages.</p>
+        <details id="bodyFolderBox">
+          <summary id="bodyFolderSummary">Library folder</summary>
+          <p id="bodyFolderInfo" class="muted"></p>
+          <div class="grid">
+            <label class="full">Folder<input id="bodyFolderPath" autocomplete="off" spellcheck="false"></label>
+          </div>
+          <p class="row">
+            <button type="button" id="bodyFolderUse">Use this folder</button>
+            <button type="button" id="bodyFolderReset">Reset to default</button>
+            <button type="button" id="bodyFolderChoose" hidden>Choose folder…</button>
+            <input id="bodyFolderPicker" type="file" webkitdirectory multiple hidden>
+          </p>
+          <div id="bodyFolderStatus" class="info" role="status" hidden></div>
+        </details>
+        <div class="grid">
+          <label class="full">Body model in the library
+            <select id="libBodySelect"><option value="">Loading body models…</option></select>
+          </label>
+        </div>
+        <div id="libBodyNotice" class="info warn" hidden></div>
+        <div id="libBodyPreviewBox" class="body-preview" hidden>
+          <div id="libBodyInfo" class="info"></div>
+          <div id="libBodyPreviewStatus" class="info" hidden></div>
+          <img id="libBodyPreview" alt="Axial, coronal and sagittal slices through each tissue map" hidden>
+        </div>
+        <details>
+          <summary>Add a body-model ZIP to the library</summary>
+          <p class="muted">The ZIP that CAMRIE-app takes: the proton-density (<code>rho</code> or <code>PD</code>), <code>T1</code> and <code>T2</code> maps and optionally <code>dw</code>, in any folder of the ZIP, with an optional <code>info.json</code> naming them. NIfTI, MHA, MHD and NRRD maps are accepted and stored as NIfTI. The ZIP is unzipped into one library folder; an existing name is never overwritten.</p>
+          <div class="grid">
+            <label>ZIP file<input id="bodyZipFile" type="file" accept=".zip,application/zip"></label>
+            <label>Name (optional, defaults to the ZIP's name)<input id="bodyZipName" placeholder="my-body-model" autocomplete="off"></label>
+          </div>
+          <p><button type="button" id="bodyZipButton">Unzip into the library</button></p>
+          <div id="bodyZipStatus" class="info" role="status" hidden></div>
+        </details>
+        <details>
+          <summary>Add existing maps to the library</summary>
+          <p class="muted">Choose each map file to upload it into the library, or type a path that the machine running <code>camrie-playground</code> can read (it is referenced where it is, unless you copy it). The units are saved with the entry.</p>
+          <div id="libMapInputs" class="grid"></div>
+          <div class="grid">
+            <label>Name<input id="bodyAddName" placeholder="my-body-model" autocomplete="off"></label>
+            <label class="choice"><input id="bodyAddCopy" type="checkbox">Copy typed-path files into the library</label>
+          </div>
+          <p><button type="button" id="bodyAddButton">Add to library</button></p>
+          <div id="bodyAddStatus" class="info" role="status" hidden></div>
+        </details>
+        <details>
+          <summary>Create a virtual phantom</summary>
+          <p class="muted">Uses the package's shared deterministic generator (the same as <code>camrie-phantom</code>). Choose the asymmetric orientation reference or set physical parameters for a concentric two-layer phantom.</p>
+          <div id="phantomFields" class="grid three">
+            <label>Phantom type<select id="phantomType"><option value="two_layer">Two-layer</option><option value="asymmetric">Asymmetric orientation reference</option></select></label>
+            <label>Size NX NY NZ<input id="phantomSize" value="32 32 32"></label>
+            <label>Spacing DX DY DZ (mm)<input id="phantomSpacing" value="2 2 2"></label>
+            <label>Inner radius (mm)<input id="innerRadius" type="number" min="0" step="any" value="12"></label>
+            <label>Outer radius (mm)<input id="outerRadius" type="number" min="0" step="any" value="24"></label>
+            <label>Inner rho (%)<input id="rhoInner" type="number" min="0" step="any" value="110"></label>
+            <label>Outer rho (%)<input id="rhoOuter" type="number" min="0" step="any" value="70"></label>
+            <label>Inner T1 (ms)<input id="t1Inner" type="number" min="0" step="any" value="1200"></label>
+            <label>Outer T1 (ms)<input id="t1Outer" type="number" min="0" step="any" value="900"></label>
+            <label>Inner T2 (ms)<input id="t2Inner" type="number" min="0" step="any" value="110"></label>
+            <label>Outer T2 (ms)<input id="t2Outer" type="number" min="0" step="any" value="80"></label>
+          </div>
+          <p class="help">Two-layer radii must fit inside half the smallest physical FOV.</p>
+          <div class="grid">
+            <label>Name (optional)<input id="phantomLibraryName" placeholder="automatic, e.g. two-layer-32x32x32-2mm" autocomplete="off"></label>
+          </div>
+          <p class="row">
+            <button type="button" id="phantomPreviewButton">Preview phantom</button>
+            <button type="button" id="phantomLibraryButton">Create in library</button>
+          </p>
+          <p class="muted">Preview shows the maps without saving anything; Create saves the phantom in the library folder. An existing name is never overwritten.</p>
+          <div id="phantomLibraryStatus" class="info" role="status" hidden></div>
+          <div id="phantomPreviewBox" class="body-preview" hidden>
+            <img id="phantomPreview" alt="Axial, coronal and sagittal slices through each generated tissue map" hidden>
+          </div>
+        </details>
+      </section>
+
+      <section id="prescriptionSection">
+        <h2>3. Acquisition prescription and physical geometry</h2>
+        <div class="grid">
+          <label>Number of slices<input id="numSlices" type="number" min="1" step="1" value="1"></label>
+          <label>Slice gap (mm)<input id="sliceGap" type="number" min="0" step="any" value="0"></label>
+          <label class="full">Prescription input
+            <select id="prescriptionMode">
+              <option value="normal">Slice normal and LPS isocenter</option>
+              <option value="rotation">Rotations and LPS translation (direct CLI options)</option>
+              <option value="affine">Enter full voxel-index to LPS affine</option>
+            </select>
+          </label>
+        </div>
+        <div id="normalFields" class="grid">
+          <label>Orientation preset
+            <select id="plane">
+              <option value="0 0 1">Axial (+S)</option>
+              <option value="1 0 0">Sagittal (+L)</option>
+              <option value="0 1 0">Coronal (+P)</option>
+              <option value="custom">Custom normal</option>
+            </select>
+          </label>
+          <label>Slice normal (LPS x y z)<input id="normal" value="0 0 1"></label>
+          <label class="full">Stack isocenter (LPS mm, blank uses the body-model center)<input id="isocenter" placeholder="x y z"></label>
+        </div>
+        <div id="rotationFields" class="grid" hidden>
+          <p class="full muted">The CLI uses the package geometry implementation. Rotation order: in-plane about the base normal, then fixed LPS X, then fixed LPS Y; translation moves the stack center.</p>
+          <label>Starting plane
+            <select id="rotationPlane">
+              <option value="0 0 1">Axial</option>
+              <option value="1 0 0">Sagittal</option>
+              <option value="0 1 0">Coronal</option>
+            </select>
+          </label>
+          <label>Base center (LPS mm, blank uses body-model center)<input id="baseCenter" placeholder="Optional x y z"></label>
+          <label>Rotation around LPS X (degrees)<input id="rotationX" type="number" value="0" step="any"></label>
+          <label>Rotation around LPS Y (degrees)<input id="rotationY" type="number" value="0" step="any"></label>
+          <label>In-plane rotation (degrees)<input id="rotationZ" type="number" value="0" step="any"></label>
+          <label>Translation (LPS mm)<input id="translation" value="0 0 0"></label>
+        </div>
+        <div id="affineFields" hidden>
+          <label>4×4 affine: voxel index (x,y,z) to LPS mm
+            <textarea id="affineInput" placeholder="[[dx,0,0,x0],[0,dy,0,y0],[0,0,dz,z0],[0,0,0,1]]"></textarea>
+          </label>
+          <small>Do not paste a RAS affine without converting it. Column lengths and orthogonality are checked here; CAMRIE performs authoritative validation.</small>
+        </div>
+        <details id="affinePreview" hidden>
+          <summary>Affine preview (LPS mm)</summary>
+          <pre id="affineText"></pre>
+        </details>
+      </section>
+
+      <section id="samplingSection">
+        <h2>4. Isochromat sampling</h2>
+        <div class="grid">
+          <label>Reference grid
+            <select id="reference">
+              <option value="sequence">Sequence voxels</option>
+              <option value="body">Body-model voxels</option>
+            </select>
+          </label>
+          <label>Margin · readout phase slice (mm)<input id="margin" value="0 0 0"></label>
+          <label>Random seed (blank generates and records one)<input id="seed" type="number" min="0" max="4294967295" step="1" placeholder="Optional"></label>
+        </div>
+        <p class="muted">Sequence reference samples on the sequence-defined voxel grid; body reference samples using the body maps' voxel grid and geometry. poisson_disk and octree_adaptive support sequence reference only. The default is a regular lattice whose physical spacing is the resolution of the reference grid: the sequence resolution, or the body-model voxel size.</p>
+        <div class="grid">
+          <label class="full">Sampling method
+            <select id="samplingMethod"></select>
+          </label>
+        </div>
+        <h3>Parameters for selected method</h3>
+        <div id="methodOrder" class="info"></div>
+        <div id="spacingGuide" class="info" hidden>
+          <strong>Isochromat spacing and ghosting: read this before choosing a spacing.</strong>
+          <p><b>Why it happens.</b> A regular lattice with spacing <i>d</i> samples the dephasing of each gradient, exp(i·2π·k·z), only at discrete points. The signal is therefore periodic in <i>k</i> with period 1/<i>d</i>. When <i>k·d</i> reaches 1 cycle every lattice point has the same phase, so spoilers, crushers and prephasers stop dephasing the signal and it comes back as ghosts or stripes. Between 0.5 and 1 cycle the dephasing is only partial. The <i>k</i> that matters is the largest gradient moment of the whole sequence after excitation (prephasers, spoilers, crushers), not only the one reached during the readout. Example, spoiled GRE with 1333 1/m on the slice axis: 2 mm gives 2.67 cycles, 0.8 mm 1.07, 0.75 mm 1.00 (ghosts), 0.2 mm 0.27 (clean).</p>
+          <p><b>How to control it.</b> Keep <i>k·d</i> ≤ 0.5 on every axis, i.e. <i>d</i> ≤ 0.5/<i>k</i><sub>max</sub>. Either pick <b>Automatic spacing</b> (recommended), or enter a finer spacing yourself (the number of isochromats grows as 1/(dx·dy·dz), so make only the axes that need it fine), or use a jittered/random method (stratified with jitter ≥ 0.25, random, halton, sobol), which turns coherent ghosts into noise.</p>
+          <p><b>How Automatic decides.</b> At run start the sequence's gradient trajectory is followed (k resets at excitation and changes sign at refocusing pulses) to get <i>k</i><sub>max</sub> per axis. The spacing is then <i>d</i> = min(0.5/<i>k</i><sub>max</sub>, cap) per axis, where cap is half a voxel in plane and a quarter of the slice thickness through the slice, with a floor of 0.05 mm. Each axis gets its own spacing, so far fewer isochromats are needed than a uniformly fine lattice. It needs a Pulseq .seq file: the .mtrk reader only extracts metadata, not per-block gradient areas, so for .mtrk the run fails with an error and you must enter the spacing yourself (keep <i>k·d</i> ≤ 0.5). This is a current limitation, not a limit of the method. The chosen values and any warnings are written to sampling_report.json.</p>
+          <p><b>Using fewer isochromats.</b> The count scales as 1/(dx·dy·dz). With Automatic spacing, the <i>multiplier</i> field coarsens each axis (for example 1 1 2 doubles the slice spacing and halves the points). Above 1 the lattice may alias again, so combine it with the <b>stratified</b> method and jitter 1 (aliasing then becomes noise instead of ghosts) and compare the image with the multiplier-1 result. Coarsen first the axis with the largest k (usually the slice axis).</p>
+          <div id="spacingGuideLive" class="info"></div>
+        </div>
+        <div id="parameters" class="grid"></div>
+      </section>
+
+      <section id="samplingDiagnosticsSection" class="single-only">
+        <h2>Sampling diagnostics <span class="muted">(optional, server only)</span></h2>
+        <p class="muted">Generates the isochromats for the current configuration and reports density, integration weight, through-plane distribution and memory. No Bloch simulation is run. Requires the body maps and sequence to exist on the server.</p>
+        <button type="button" id="runSamplingDiagnostics">Compute sampling diagnostics</button>
+        <div id="samplingStatus" class="info" role="status" hidden></div>
+        <div id="samplingResult"></div>
+      </section>
+
+      <section id="simulationOptionsSection">
+        <h2><span class="single-only">5. Simulation, reconstruction, and outputs</span><span class="experiments-only">5. Shared simulation options</span></h2>
+        <div class="grid">
+          <label>Device<select id="device"><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label>
+          <label>CPU limit (% of available cores)<input id="cpuPercent" type="number" min="1" max="100" step="any" value="100"></label>
+          <label>GPU slices at the same time (GPU only)<input id="gpuSlices" type="number" min="1" step="1" value="1"></label>
+          <label>Reconstruction<select id="reconstruction"><option value="cartesian2d">cartesian2d</option></select></label>
+          <label>Filter<select id="filter"><option value="hamming">Hamming</option><option value="none">None</option></select></label>
+          <label class="single-only">Output directory (suggested from the parameters; it updates when they change)<input id="output" value="results/experiment-01"></label>
+          <label class="full">Reconstructed image field of view<select id="imageOversampling"><option value="remove">Nominal FOV (remove readout oversampling)</option><option value="retain">Full acquired readout FOV (retain oversampling)</option></select></label>
+        </div>
+        <p class="muted">Genuine readout oversampling adds readout coverage while preserving nominal spatial resolution. When the sequence reader confirms an effective factor of 1×, this image option has no effect.</p>
+        <div id="oversamplingStatus" class="info" hidden></div>
+        <details>
+          <summary>Advanced k-space export</summary>
+          <label>K-space export
+            <select id="kspaceOversampling">
+              <option value="retain">Retain acquired k-space (default)</option>
+              <option value="remove">Remove readout oversampling (export processed k-space)</option>
+            </select>
+          </label>
+          <p class="muted">Removing k-space oversampling creates processed k-space; it does not preserve the original measurements. The portable raw acquisition archive always remains unmodified. If effective oversampling is confirmed as 1×, this option has no effect.</p>
+        </details>
+        <div class="grid">
+          <label class="choice"><input id="saveComplex" type="checkbox">Save complex image</label>
+          <label class="choice"><input id="saveRaw" type="checkbox" checked>Save raw archive</label>
+          <label class="choice"><input id="saveIsochromats" type="checkbox">Save isochromats</label>
+          <label class="choice"><input id="debug" type="checkbox">Keep debug intermediates</label>
+        </div>
+      </section>
+
+      <section id="experimentResultsSection" class="experiments-only">
+        <h2>Compare completed runs</h2>
+        <label class="full">Load experiment results JSON
+          <input id="experimentResultsFile" type="file" accept=".json,application/json">
+        </label>
+        <div id="experimentReportStatus" class="info" role="status" hidden></div>
+        <div id="experimentReportSummary"></div>
+        <div id="experimentReportResults" class="experiment-results"></div>
+      </section>
+
+      <section id="rawReconstructionSection" class="reconstruct-only">
+        <h2>Independent raw reconstruction <span class="muted">(optional)</span></h2>
+        <p class="muted">Reconstruct a saved raw archive without Julia, the body maps, or the original sequence.</p>
+        <div class="grid">
+          <label class="full">Raw NPZ path<input id="rawPath" placeholder="results/experiment-01/raw_data.npz"></label>
+          <label>Output directory<input id="rawOutput" value="results/reconstructed"></label>
+          <label>Reconstruction<select id="rawReconstruction"><option value="">Inherit</option><option value="cartesian2d">cartesian2d</option></select></label>
+          <label>Filter<select id="rawFilter"><option value="">Inherit</option><option value="hamming">Hamming</option><option value="none">None</option></select></label>
+          <label>Complex image<select id="rawComplex"><option value="">Inherit</option><option value="yes">Save</option><option value="no">Do not save</option></select></label>
+          <label>Image oversampling<select id="rawImageOS"><option value="">Inherit</option><option value="retain">Retain</option><option value="remove">Remove</option></select></label>
+          <label>K-space oversampling<select id="rawKspaceOS"><option value="">Inherit</option><option value="retain">Retain</option><option value="remove">Remove</option></select></label>
+        </div>
+      </section>
+    </div>
+
+    <aside>
+      <div class="experiments-only batch-builder">
+        <h2>Batch builder</h2>
+        <ol class="muted steps">
+          <li>Set the <strong>base configuration</strong> on the left. To start from an existing one, paste a command or load a configuration file in the box at the top.</li>
+          <li>Choose <strong>what to vary</strong>.</li>
+          <li><strong>Append the variants</strong> here. Everything else stays as in the base.</li>
+        </ol>
+        <div id="batchBaseSummary" class="info"></div>
+        <label class="full">What to vary
+          <select id="batchType">
+            <option value="sampling">Sampling (compare methods or parameters)</option>
+            <option value="body_models">Body model (keep the sequence and sampling)</option>
+            <option value="sequences">Sequence (keep the body model and sampling)</option>
+          </select>
+        </label>
+        <p id="batchTypeHelp" class="muted"></p>
+        <div id="batchSamplingPanel">
+          <p class="muted">Set the method and parameters in section 4, then append them. Change them and append again for the next variant. Use the same explicit seed for stochastic variants when you want a controlled comparison.</p>
+          <div class="row">
+            <button type="button" id="addBatchRun" class="primary">Append current sampling setup</button>
+            <button type="button" id="clearBatchRuns">Clear</button>
+          </div>
+        </div>
+        <div id="batchSequencesPanel" hidden>
+          <p class="muted">The matrix, FOV and slice thickness come from each sequence. A full affine belongs to one sequence's grid, so use a slice normal or rotations.</p>
+          <label class="full">Sequence to append
+            <select id="batchSequenceAdd"><option value="">Select a sequence…</option></select>
+          </label>
+          <div class="row">
+            <button type="button" id="batchSequenceAddButton" class="primary">Append</button>
+            <button type="button" id="batchSequencesAll">Append all</button>
+            <button type="button" id="batchSequencesClear">Clear</button>
+          </div>
+        </div>
+        <div id="batchBodiesPanel" hidden>
+          <p class="muted">Section 2 stays as the base. With the default sampling every run uses one isochromat per voxel of its own reference grid.</p>
+          <label class="full">Body model to append
+            <select id="batchBodyAdd"><option value="">Select a body model…</option></select>
+          </label>
+          <div class="row">
+            <button type="button" id="batchBodyAddButton" class="primary">Append</button>
+            <button type="button" id="batchBodiesAll">Append all</button>
+            <button type="button" id="batchBodiesClear">Clear</button>
+          </div>
+        </div>
+        <div id="batchAddStatus" class="info warn" role="status" hidden></div>
+        <label class="choice" id="batchBaseRow" hidden><input id="batchIncludeBase" type="checkbox" checked>Include the base configuration as the first run</label>
+        <h3>Runs in this batch</h3>
+        <div id="batchRunsList" class="batch-run-list"></div>
+        <label class="full">Batch output directory (suggested from the batch; it updates when it changes)<input id="batchOutputDir" value="results/experiment-batch"></label>
+        <p class="help">Choose a directory that does not already exist. The runner runs the variants one at a time and updates <code>experiment_results.json</code> after each run; load the report in "Compare completed runs" while it is still running.</p>
+      </div>
+
+      <h2 class="single-only">Generated CLI commands</h2>
+      <h2 class="experiments-only">Batch experiment runner</h2>
+      <h2 class="reconstruct-only">Reconstruction command</h2>
+      <div class="grid">
+        <label>Shell<select id="shell"><option value="ps">PowerShell</option><option value="bash">Bash / zsh</option></select></label>
+        <label>CAMRIE environment<input value="koma" readonly></label>
+      </div>
+      <p class="muted single-only">Commands use <code>conda run --no-capture-output -n koma</code> (the flag lets the progress bar show while it runs). Paths are relative to the terminal's current directory unless absolute. Served by <code>camrie-playground</code> (local Flask), the page uses the installed Python sequence reader; it never runs simulations.</p>
+      <p class="muted reconstruct-only">The command uses <code>conda run --no-capture-output -n koma</code> (the flag lets the progress bar show while it runs). Paths are relative to the terminal's current directory unless absolute. It needs neither Julia nor the original sequence and body model.</p>
+      <p class="muted experiments-only">The runner executes variants sequentially and updates a portable results JSON with image previews as each run completes.</p>
+      <div class="single-only">
+        <div id="status" class="info err" role="status">Complete required inputs to generate a command.</div>
+        <h3>Direct CLI command</h3>
+        <pre id="command"></pre>
+        <button id="copyCommand" class="primary" type="button" data-copy="command" disabled>Copy complete command</button>
+        <div id="supportingFiles"></div>
+        <details>
+          <summary>Configuration-file alternative</summary>
+          <pre id="configCommand">Configuration incomplete.</pre>
+          <div class="row">
+            <button id="copyConfigCommand" type="button" data-copy="configCommand" disabled>Copy command</button>
+            <button id="downloadConfig" type="button" disabled>Download experiment.yaml</button>
+          </div>
+          <details>
+            <summary>View native configuration</summary>
+            <pre id="configText"></pre>
+          </details>
+        </details>
+        <details>
+          <summary>Workflow notes</summary>
+          <p>Install camrie-tools in the <code>koma</code> environment and ensure the pinned Julia backend is installed. Run the generated command in PowerShell or Bash. Sequence values are populated only from the Python inspector or values you enter; CAMRIE performs final configuration validation.</p>
+        </details>
+      </div>
+      <div class="reconstruct-only">
+        <h3>Raw reconstruction command</h3>
+        <pre id="rawCommand">Enter a raw archive path.</pre>
+        <button id="copyRawCommand" type="button" data-copy="rawCommand" disabled>Copy raw reconstruction command</button>
+      </div>
+      <div class="experiments-only">
+        <h3>Batch experiment command</h3>
+        <p>Download the batch JSON, then run the command in the terminal. Set the path below to where the file was saved (for example <code>C:\Users\you\Downloads\camrie_experiment.json</code>); the default is the terminal's current directory.</p>
+        <label>Path of the batch JSON<input id="batchConfigPath" value="camrie_experiment.json" spellcheck="false"></label>
+        <label class="choice"><input id="batchResume" type="checkbox">Continue an existing output directory (<code>--resume</code>): runs already completed are kept, the others are run again. Type the same output directory as before.</label>
+        <pre id="batchCommand">Add at least one valid sampling setup to create a batch command.</pre>
+        <div class="row">
+          <button id="copyBatchCommand" type="button" data-copy="batchCommand" disabled>Copy batch command</button>
+          <button id="downloadBatchConfig" type="button" disabled>Download batch JSON</button>
+        </div>
+        <div id="batchCommandStatus" class="info" role="status"></div>
+      </div>
+    </aside>
+  </main>
+  <footer>CAMRIE Tools · Standalone local CLI configuration builder · No external assets or dependencies.</footer>
+
+  <script>
+    'use strict';
+
+    const $ = (id) => document.getElementById(id);
+    const value = (id) => $(id).value.trim();
+    const checked = (id) => $(id).checked;
+    // A server that predates an endpoint (or a proxy) answers with an HTML error page; show that as a message.
+    const nativeResponseJson = Response.prototype.json;
+    Response.prototype.json = async function responseJson() {
+      try {
+        return await nativeResponseJson.call(this);
+      } catch (error) {
+        if (this.ok) throw error;
+        return { error: this.status === 404
+          ? 'The server does not know this request (HTTP 404). If camrie-playground was started before an update, restart it.'
+          : this.status === 413 ? 'The upload is larger than the server accepts (HTTP 413).'
+          : `The server answered HTTP ${this.status} without a message.` };
+      }
+    };
+    const safeWords = new Set([
+      'conda', 'run', '--no-capture-output', '-n', 'koma', 'camrie', 'camrie-phantom', 'python', '-c', 'run', 'experiment', 'reconstruct',
+      'cpu', 'gpu', 'cartesian2d', 'hamming', 'none', 'retain', 'remove', 'sequence', 'body',
+      'regular', 'stratified', 'random', 'halton', 'sobol', 'sobol_rotated', 'poisson_disk',
+      'voxel_center_boundary_refine', 'adaptive_edge', 'adaptive_rho', 'importance_grad', 'octree_adaptive',
+      'true', 'false'
+    ]);
+
+    const methodDefinitions = [
+      { name: 'regular', description: 'Evenly distributed points in every reference voxel.',       parameters: ['subdivisions', 'spacing_mm', 'auto_scale'] },
+            { name: 'stratified', description: 'One point per subcell, randomly displaced within each subcell.', parameters: ['subdivisions', 'spacing_mm', 'auto_scale', 'jitter'] },
+      { name: 'random', description: 'Uniform random points within each reference voxel.', parameters: ['samples_per_voxel'] },
+      { name: 'halton', description: 'Deterministic low-discrepancy Halton points per voxel.', parameters: ['samples_per_voxel'] },
+      { name: 'sobol', description: 'Deterministic low-discrepancy Sobol points per voxel.', parameters: ['samples_per_voxel'] },
+      { name: 'sobol_rotated', description: 'Sobol point sets with a random cube rotation per voxel.', parameters: ['samples_per_voxel'] },
+      { name: 'poisson_disk', description: 'Sequence-domain points separated by a minimum distance; sequence reference only.', parameters: ['min_distance_mm'] },
+      { name: 'voxel_center_boundary_refine', description: 'One center point in interior voxels; sample boundary voxels with the configured pattern.', parameters: ['boundary_samples'] },
+      { name: 'adaptive_edge', description: 'Use edge contrast to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
+      { name: 'adaptive_rho', description: 'Use proton-density contrast to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
+      { name: 'importance_grad', description: 'Use map-gradient magnitude to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
+      { name: 'octree_adaptive', description: 'Recursively split sequence-domain cells according to edge contrast; sequence reference only.', parameters: ['max_cell_mm', 'min_cell_mm', 'refine_threshold'] }
+    ];
+
+    const parameterDefinitions = {
+      subdivisions: {
+        label: 'Subdivisions per reference voxel', vector: true, integer: true, min: 1, max: 64, defaultValue: '1 1 1',
+        meaning: 'Number of divisions along readout, phase, and slice axes; each resulting subcell contributes a point.',
+        units: 'dimensionless counts', syntax: 'three space-separated integers: A B C', cli: '--subdivisions A B C',
+        dependency: 'Alternative to spacing_mm; do not provide both.'
+      },
+      spacing_mm: {
+        label: 'Physical point spacing', vector: true, min: 0.001, max: Infinity, defaultValue: '',
+        meaning: 'Requested lattice spacing along readout, phase, and slice axes. Too coarse a spacing aliases the gradient dephasing and produces ghosting (see the guide below); the word auto chooses it from the sequence.',
+        units: 'mm', syntax: 'three space-separated positive numbers: X Y Z (or auto, chosen with the selector above)', cli: '--spacing-mm X Y Z  or  --spacing-mm auto',
+        dependency: 'Alternative to subdivisions; each spacing must fit its simulation-domain extent. The package itself has no independent default (subdivisions 1 1 1 are used when this is not supplied); this page fills it with the resolution of the reference grid.'
+      },
+      auto_scale: {
+        label: 'Automatic spacing multiplier (fewer points)', vector: true, min: 0.1, max: 16, defaultValue: '1 1 1',
+        meaning: 'Multiplies the automatic spacing on each axis. 1 keeps the safe spacing; above 1 uses fewer isochromats (about 1/(X·Y·Z) of them) but the lattice may alias again. Combine it with the stratified method and jitter 1 so that the remaining aliasing becomes noise instead of ghosts, and coarsen first the axis with the largest k (usually the slice axis).',
+        units: 'dimensionless factors', syntax: 'three space-separated numbers from 0.1 to 16: X Y Z', cli: '--auto-scale X Y Z',
+        dependency: 'Used only with Automatic spacing.'
+      },
+      jitter: {
+        label: 'Stratified jitter fraction', min: 0, max: 1, defaultValue: '1.0',
+        meaning: 'Maximum random displacement as a fraction of each subcell width; 0 keeps subcell centers.',
+        units: 'fraction', syntax: 'one number from 0 to 1', cli: '--jitter F',
+        dependency: 'Used only by stratified.'
+      },
+      samples_per_voxel: {
+        label: 'Samples per voxel', integer: true, min: 1, max: 4096, defaultValue: '8',
+        meaning: 'Number of points generated in each reference voxel.',
+        units: 'points', syntax: 'one integer from 1 to 4096', cli: '--samples-per-voxel N',
+        dependency: 'Used by random, Halton, Sobol, and rotated Sobol.'
+      },
+      min_distance_mm: {
+        label: 'Minimum point distance', min: 0.001, max: Infinity, defaultValue: '1.0',
+        meaning: 'Minimum separation used when distributing Poisson-disk points in the sequence domain.',
+        units: 'mm', syntax: 'one positive number', cli: '--min-distance-mm MM',
+        dependency: 'Sequence reference only; cannot exceed the smallest simulation-domain extent.'
+      },
+      boundary_samples: {
+        label: 'Boundary voxel samples', integer: true, min: 2, max: 4096, defaultValue: '8',
+        meaning: 'Number of points placed in each boundary voxel; interior voxels use one center point.',
+        units: 'points', syntax: 'one integer from 2 to 4096', cli: '--boundary-samples N',
+        dependency: 'Used only by voxel_center_boundary_refine.'
+      },
+      base_samples: {
+        label: 'Base samples', integer: true, min: 1, max: 4096, defaultValue: '1',
+        meaning: 'Points assigned to a voxel/cell that does not exceed the refinement threshold.',
+        units: 'points', syntax: 'one integer from 1 to 4096', cli: '--base-samples N',
+        dependency: 'Used by adaptive_edge, adaptive_rho, and importance_grad.'
+      },
+      refined_samples: {
+        label: 'Refined samples', integer: true, min: 1, max: 4096, defaultValue: '8',
+        meaning: 'Points assigned to a voxel/cell whose refinement criterion exceeds the threshold.',
+        units: 'points', syntax: 'one integer from 1 to 4096', cli: '--refined-samples N',
+        dependency: 'Must be greater than or equal to base_samples.'
+      },
+      refine_threshold: {
+        label: 'Refinement threshold', min: 0, max: 1, defaultValue: '0.1',
+        meaning: 'Dimensionless contrast/criterion threshold above which the method refines a voxel or octree cell.',
+        units: 'normalized criterion', syntax: 'one number from 0 to 1', cli: '--refine-threshold F',
+        dependency: 'The selected method determines which contrast criterion is evaluated.'
+      },
+      max_cell_mm: {
+        label: 'Maximum (root) cell edge', min: 0, max: 64, exclusiveMin: true, defaultValue: '4.0',
+        meaning: 'Initial cubic octree cell edge; cells tile the sequence-domain extent.',
+        units: 'mm', syntax: 'one number in (0, 64]', cli: '--max-cell-mm MM',
+        dependency: 'Sequence reference only; minimum cell edge cannot exceed this value.'
+      },
+      min_cell_mm: {
+        label: 'Minimum cell edge', min: 0, max: 64, exclusiveMin: true, defaultValue: '0.5',
+        meaning: 'Smallest child-cell edge allowed during octree refinement.',
+        units: 'mm', syntax: 'one number in (0, 64]', cli: '--min-cell-mm MM',
+        dependency: 'Sequence reference only; must be less than or equal to max_cell_mm.'
+      }
+    };
+
+    const maps = [
+      { name: 'rho', label: 'Proton density', units: ['percent', 'fraction'] },
+      { name: 't1', label: 'T1', units: ['ms', 's'] },
+      { name: 't2', label: 'T2', units: ['ms', 's'] },
+      { name: 'delta_w', label: 'Off-resonance (optional)', units: ['rad/s', 'Hz', 'ppm'] }
+    ];
+    const defaultUnits = { rho: 'percent', t1: 'ms', t2: 'ms', delta_w: 'rad/s' };
+    let selectedMethod = 'regular';
+    let cellSizeMode = 'auto';
+    let spacingEdited = false;
+    let metadata = null;
+    let inspectedSequence = null;
+    let metadataOrigin = null;
+    let selectedSequenceFile = null;
+    let sequenceIsBundled = false;
+    let currentConfig = null;
+    let currentConfigReady = false;
+    let currentFiles = {};
+    let currentBatchSpec = null;
+    const batchRuns = [];
+    let sequencePlotObjectUrl = null;
+    let sequencePlotRequest = 0;
+    // Body-model library: the entries listed by the server and, per page area (run pages / Library page), the
+    // preview on show.
+    let bodyEntries = new Map();
+    const bodyViews = {
+      run: { box: 'bodyPreviewBox', info: 'bodyInfo', status: 'bodyPreviewStatus', image: 'bodyPreview', shown: null, request: 0, url: null },
+      library: { box: 'libBodyPreviewBox', info: 'libBodyInfo', status: 'libBodyPreviewStatus', image: 'libBodyPreview', shown: null, request: 0, url: null }
+    };
+    let phantomPreviewObjectUrl = null;
+
+    function element(tag, attributes = {}) {
+      return Object.assign(document.createElement(tag), attributes);
+    }
+
+    function quoteForShell(text) {
+      const input = String(text);
+      if (value('shell') === 'ps') {
+        return "'" + input.replace(/'/g, "''") + "'";
+      }
+      return "'" + input.replace(/'/g, "'\\''") + "'";
+    }
+
+    function renderTokens(tokens) {
+      return tokens.map((token) => {
+        const text = String(token);
+        if (/^--[a-z][a-z0-9-]*$/.test(text) || safeWords.has(text) ||
+            /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text)) {
+          return text;
+        }
+        return quoteForShell(text);
+      }).join(' ');
+    }
+
+    function renderSequenceInspector() {
+      const path = sequencePathForCli() || 'PATH_TO_SEQUENCE.seq';
+      const code = 'import json,sys; from camrie_tools.sequence import read_sequence_params; print(json.dumps(read_sequence_params(sys.argv[1]), indent=2))';
+      $('inspectCommand').textContent = withWorkingDirectory([
+        renderTokens(['conda', 'run', '--no-capture-output', '-n', 'koma', 'python', '-c', code, path])
+      ]);
+    }
+
+    function isAbsolutePath(path) {
+      return /^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path);
+    }
+
+    function hasDirectory(path) {
+      return /[\\/]/.test(path);
+    }
+
+    function joinPaths(directory, path) {
+      const separator = directory.includes('\\') && !directory.includes('/') ? '\\' : '/';
+      return `${directory.replace(/[\\/]+$/, '')}${separator}${path.replace(/^[\\/]+/, '')}`;
+    }
+
+    function resolveExternalPath(path) {
+      if (!path || isAbsolutePath(path)) return path;
+      const baseDirectory = value('inputBaseDirectory');
+      return baseDirectory ? joinPaths(baseDirectory, path) : path;
+    }
+
+    function sequencePathForCli() {
+      const path = value('sequence');
+      return sequenceIsBundled ? path : resolveExternalPath(path);
+    }
+
+    function metadataForCliPath() {
+      if (!metadata) return null;
+      const path = value('sequence');
+      if (metadataOrigin === 'python') {
+        return inspectedSequence === sequencePathForCli() ? metadata : null;
+      }
+      if (metadataOrigin === 'browser' && selectedSequenceFile && path) {
+        const basename = path.split(/[\\/]/).pop();
+        return basename.toLowerCase() === selectedSequenceFile.name.toLowerCase() ? metadata : null;
+      }
+      return null;
+    }
+
+    function renderPathStatus() {
+      const warnings = [];
+      const sequence = value('sequence');
+      const baseDirectory = value('inputBaseDirectory');
+      if (sequence && !sequenceIsBundled && !isAbsolutePath(sequence) &&
+          !hasDirectory(sequence) && !baseDirectory) {
+        warnings.push(`Sequence "${sequence}" is only a filename; its terminal location is unresolved.`);
+      }
+      for (const map of maps) {
+        const path = value(`map_${map.name}`);
+        if (path && !isAbsolutePath(path) && !hasDirectory(path) && !baseDirectory) {
+          warnings.push(`${map.label} map "${path}" is only a filename; its terminal location is unresolved.`);
+        }
+      }
+      const details = [];
+      if (selectedSequenceFile) {
+        details.push(`Browser metadata file: ${selectedSequenceFile.name}`);
+      }
+      if (sequence) {
+        details.push(`CLI sequence path: ${sequencePathForCli()}`);
+      }
+      if (baseDirectory) {
+        details.push(`External relative paths use base directory: ${baseDirectory}`);
+      }
+      $('pathStatus').textContent = warnings.length
+        ? `${warnings.join(' ')} ${details.join(' · ')}`
+        : details.length
+          ? details.join(' · ')
+          : 'Bundled paths are repository-relative. External relative paths can use the base directory; all relative paths are interpreted after the optional working-directory change.';
+      $('pathStatus').className = `info ${warnings.length ? 'warn' : ''}`;
+    }
+
+    function withWorkingDirectory(commands) {
+      const workingDirectory = value('workingDirectory');
+      const rendered = chainCommands(commands);
+      if (!workingDirectory) return rendered;
+      const changeDirectory = value('shell') === 'bash'
+        ? `cd -- ${quoteForShell(workingDirectory)}`
+        : `Set-Location -LiteralPath ${quoteForShell(workingDirectory)}`;
+      return value('shell') === 'bash'
+        ? `${changeDirectory} && \\\n${rendered}`
+        : `${changeDirectory}\n${rendered}`;
+    }
+
+    function finiteNumber(id, errors, options = {}) {
+      const raw = value(id);
+      if (!raw) {
+        if (options.required !== false) errors.push(`${options.label || id}: required`);
+        return null;
+      }
+      const number = Number(raw);
+      const belowMinimum = options.exclusiveMin ? number <= options.min : number < options.min;
+      if (!Number.isFinite(number) || belowMinimum || number > options.max ||
+          (options.integer && !Number.isInteger(number))) {
+        errors.push(`${options.label || id}: invalid value`);
+        return null;
+      }
+      return number;
+    }
+
+    function vector(id, length, errors, options = {}) {
+      const raw = value(id);
+      const values = raw ? raw.split(/[\s,]+/).map(Number) : [];
+      const bad = values.length !== length || values.some((number) =>
+        !Number.isFinite(number) || number < (options.min ?? -Infinity) ||
+        number > (options.max ?? Infinity) || (options.integer && !Number.isInteger(number)));
+      if (bad) {
+        errors.push(`${options.label || id}: expected ${length} valid number(s)`);
+        return null;
+      }
+      return values;
+    }
+
+    function positiveMetadata(value) {
+      return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+    }
+
+    const sequenceQuantities = [
+      'nF', 'nF_raw', 'nP', 'oversampling', 'readout_os_requested', 'readout_os_effective',
+      'fov_mm', 'slice_thickness_mm', 'duration_s', 'n_adc', 'tr_s', 'te_s'
+    ];
+
+    function emptySequenceReport() {
+      return {
+        ...Object.fromEntries(sequenceQuantities.map((key) => [key, null])),
+        source: Object.fromEntries(sequenceQuantities.map((key) => [key, 'missing'])),
+        missing: [...sequenceQuantities]
+      };
+    }
+
+    function setReportValue(report, key, result, source = 'file') {
+      if (result !== null && result !== undefined) {
+        report[key] = result;
+        report.source[key] = source;
+        report.missing = report.missing.filter((missing) => missing !== key);
+      }
+    }
+
+    function parsePulseqText(text) {
+      const report = emptySequenceReport();
+      const sections = new Map();
+      let section = '';
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        const header = line.match(/^\[([^\]]+)\]$/);
+        if (header) {
+          section = header[1].toUpperCase();
+          sections.set(section, []);
+        } else if (section && line && !line.startsWith('#')) {
+          sections.get(section).push(line);
+        }
+      }
+      if (!sections.has('BLOCKS')) {
+        throw new Error('Pulseq file is missing its BLOCKS section.');
+      }
+
+      const definitions = new Map();
+      for (const line of sections.get('DEFINITIONS') || []) {
+        const match = line.match(/^(\S+)\s+(.+)$/);
+        if (match) definitions.set(match[1], match[2].trim().split(/\s+/));
+      }
+      const definitionNumbers = (key) => {
+        const values = definitions.get(key);
+        if (!values) return null;
+        const numbers = values.map(Number);
+        return numbers.every(Number.isFinite) ? numbers : null;
+      };
+      for (const key of ['ReadoutOversampling', 'ReadoutOversamplingFactor', 'readout_os']) {
+        const requested = definitionNumbers(key);
+        if (requested && requested[0] >= 1) {
+          setReportValue(report, 'readout_os_requested', requested[0]);
+          break;
+        }
+      }
+      for (const key of ['MatrixSize', 'ReconMatrixSize', 'ReadoutMatrixSize', 'BaseResolution']) {
+        const matrix = definitionNumbers(key);
+        if (matrix && Number.isInteger(matrix[0]) && matrix[0] > 0) {
+          setReportValue(report, 'nF', matrix[0]);
+          break;
+        }
+      }
+      const fov = definitionNumbers('FOV');
+      if (fov && fov[0] > 0) {
+        const phase = fov.length > 1 ? fov[1] : fov[0];
+        if (phase > 0) setReportValue(report, 'fov_mm', [fov[0] * 1000, phase * 1000]);
+        if (fov.length > 2 && fov[2] > 0) {
+          setReportValue(report, 'slice_thickness_mm', fov[2] * 1000);
+        }
+      }
+      const explicitThickness = definitionNumbers('SliceThickness');
+      if (explicitThickness && explicitThickness[0] > 0) {
+        setReportValue(report, 'slice_thickness_mm', explicitThickness[0] * 1000);
+      }
+
+      const adcSamples = new Map();
+      for (const line of sections.get('ADC') || []) {
+        const fields = line.split(/\s+/).map(Number);
+        if (fields.length >= 2 && fields.every(Number.isFinite) &&
+            Number.isInteger(fields[0]) && Number.isInteger(fields[1]) && fields[1] > 0) {
+          adcSamples.set(fields[0], fields[1]);
+        }
+      }
+      const acquired = [];
+      for (const line of sections.get('BLOCKS')) {
+        const fields = line.split(/\s+/).map(Number);
+        if (fields.length >= 7 && fields.every(Number.isFinite) && fields[6] > 0) {
+          const samples = adcSamples.get(fields[6]);
+          if (samples) acquired.push(samples);
+        }
+      }
+      if (acquired.length) {
+        setReportValue(report, 'nF_raw', acquired.reduce((maximum, samples) => Math.max(maximum, samples), 0));
+        setReportValue(report, 'nP', acquired.length, 'derived');
+        setReportValue(report, 'n_adc', acquired.reduce((sum, samples) => sum + samples, 0), 'derived');
+        const requested = report.readout_os_requested;
+        if (report.nF === null && requested) {
+          const nominal = report.nF_raw / requested;
+          if (Number.isInteger(nominal)) setReportValue(report, 'nF', nominal, 'derived');
+        }
+      }
+      return report;
+    }
+
+    function parseMtrkText(text) {
+      const sequence = JSON.parse(text);
+      if (!sequence || typeof sequence !== 'object' ||
+          !sequence.infos || typeof sequence.infos !== 'object') {
+        throw new Error('MTRK file must contain an infos object.');
+      }
+      const report = emptySequenceReport();
+      const get = (object, keys) => {
+        if (!object || typeof object !== 'object') return undefined;
+        const entries = new Map(Object.entries(object).map(([key, value]) => [key.toLowerCase(), value]));
+        for (const key of keys) {
+          if (entries.has(key.toLowerCase())) return entries.get(key.toLowerCase());
+        }
+        return undefined;
+      };
+      const numeric = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+      const info = sequence.infos;
+      const settings = sequence.settings || {};
+      const fovValue = get(info, ['fov', 'field_of_view']);
+      if (typeof fovValue === 'number' && fovValue > 0) {
+        setReportValue(report, 'fov_mm', [fovValue, fovValue]);
+      } else if (Array.isArray(fovValue) && fovValue.length) {
+        const first = numeric(fovValue[0]);
+        const second = numeric(fovValue.length > 1 ? fovValue[1] : fovValue[0]);
+        if (first > 0 && second > 0) setReportValue(report, 'fov_mm', [first, second]);
+      }
+      const requested = numeric(get(settings, ['readout_os', 'readout_oversampling', 'readoutos', 'oversampling']));
+      if (requested >= 1) setReportValue(report, 'readout_os_requested', requested);
+      const phaseLines = numeric(get(info, ['pelines', 'pe_lines', 'phaselines', 'phase_lines', 'phaseencodes', 'nphase']));
+      if (phaseLines > 0) setReportValue(report, 'nP', Math.trunc(phaseLines));
+
+      const objects = sequence.objects || {};
+      let referencedAdc = null;
+      for (const block of Object.values(sequence.instructions || {})) {
+        if (!block || !Array.isArray(block.steps)) continue;
+        const step = block.steps.find((item) => item && item.action === 'adc' && item.object);
+        if (step) {
+          referencedAdc = step.object;
+          break;
+        }
+      }
+      const adc = objects[referencedAdc] ||
+        Object.values(objects).find((object) => object && String(object.type).toLowerCase() === 'adc');
+      const frequency = numeric(get(info, [
+        'felines', 'fe_lines', 'freqlines', 'freq_lines', 'readout_points',
+        'readout_samples', 'readoutsamples', 'readout_lines', 'readoutlines', 'nf', 'samples'
+      ]));
+      const readout = frequency > 0 ? Math.trunc(frequency) : numeric(adc && adc.samples);
+      if (readout > 0) {
+        setReportValue(report, 'nF', Math.trunc(readout));
+        setReportValue(report, 'nF_raw', Math.trunc(readout));
+        setReportValue(report, 'oversampling', 1, 'derived');
+        setReportValue(report, 'readout_os_effective', 1, 'derived');
+        if (report.nP) setReportValue(report, 'n_adc', report.nP * Math.trunc(readout), 'derived');
+      }
+
+      const thicknessKeys = ['slice_thickness', 'slicethickness', 'slice_thickness_mm', 'st', 'thickness'];
+      let thickness = get(info, thicknessKeys);
+      if (thickness === undefined) thickness = get(settings, thicknessKeys);
+      if (thickness === undefined) {
+        const rfObjects = Object.values(objects).filter((object) => object && String(object.type).toLowerCase() === 'rf');
+        const excitation = rfObjects.find((object) => String(object.purpose).toLowerCase() === 'excitation');
+        thickness = excitation && excitation.thickness;
+      }
+      const thicknessMm = numeric(thickness);
+      if (thicknessMm > 0) setReportValue(report, 'slice_thickness_mm', thicknessMm);
+      return report;
+    }
+
+    function sourceDescription(source, key) {
+      if (source === 'file') return key === 'nF_raw' ? 'Encoded ADC sample count' : 'Explicit sequence-file metadata';
+      if (source === 'derived') return key === 'nP' ? 'Counted from ADC blocks' : 'Derived from sequence/backend metadata';
+      if (source === 'trajectory') return 'Physically derived from uniform Cartesian ADC trajectory';
+      if (source === 'backend') return 'Confirmed by pinned backend behavior';
+      if (source === 'user-supplied') return 'User-supplied and sequence-validated';
+      return 'Not encoded or not resolved';
+    }
+
+    function formatNumber(number, digits = 4) {
+      return Number(number.toFixed(digits)).toString();
+    }
+
+    function updateResolutionDisplay() {
+      const report = metadataForCliPath();
+      const ny = positiveMetadata(report && report.nP);
+      const nx = positiveMetadata(report && report.nF);
+      const reportFov = report && Array.isArray(report.fov_mm) && report.fov_mm.length === 2 ? report.fov_mm : [];
+      const readoutFov = positiveMetadata(reportFov[0]);
+      const phaseFov = positiveMetadata(reportFov[1]);
+      const thickness = positiveMetadata(report && report.slice_thickness_mm);
+      if (ny && nx && readoutFov && phaseFov) {
+        const dimensions = [readoutFov / nx, phaseFov / ny];
+        if (thickness) dimensions.push(thickness);
+        const resolution = `${dimensions.map((dimension) => formatNumber(dimension)).join(' × ')} mm`;
+        $('metricResolution').textContent = resolution;
+        $('resolution').textContent = `Nominal resolution: ${resolution}.`;
+      } else {
+        $('metricResolution').textContent = 'Unknown';
+        $('resolution').textContent = 'Nominal resolution appears when matrix and FOV are known; slice thickness is shown separately.';
+      }
+    }
+
+    function updateOversamplingStatus(report) {
+      const notice = $('oversamplingStatus');
+      if (report && report.readout_os_effective === 1) {
+        const requested = report.readout_os_requested;
+        const detail = requested != null && requested !== 1
+          ? ` The file requests ${formatNumber(requested)}×, but this backend uses the encoded ADC samples as written.`
+          : '';
+        notice.textContent = `Effective readout oversampling is confirmed as 1× for this acquisition; the image and k-space oversampling controls have no effect.${detail}`;
+        notice.className = 'info';
+        notice.hidden = false;
+      } else {
+        notice.hidden = true;
+        notice.textContent = '';
+      }
+    }
+
+    const originLabel = (origin) => origin === 'browser'
+      ? `Read ${selectedSequenceFile ? selectedSequenceFile.name : 'selected file'} in browser`
+      : origin === 'server'
+        ? `Resolved ${selectedSequenceFile ? selectedSequenceFile.name : 'the sequence'} with the installed camrie-tools Python reader`
+        : 'Imported Python inspection';
+
+    function applyMetadata(report, origin = 'python') {
+      if (!report || typeof report !== 'object' || !report.source || !Array.isArray(report.missing) ||
+          !('nP' in report) || !('nF' in report) || !('fov_mm' in report) ||
+          !('slice_thickness_mm' in report) || !('readout_os_requested' in report) ||
+          !('readout_os_effective' in report)) {
+        throw new Error('Expected the complete JSON object returned by read_sequence_params');
+      }
+      metadata = report;
+      metadataOrigin = origin;
+      inspectedSequence = origin === 'python' ? sequencePathForCli() : null;
+      const fov = Array.isArray(report.fov_mm) && report.fov_mm.length === 2 ? report.fov_mm : [];
+      const fields = {
+        fovReadout: positiveMetadata(fov[0]),
+        fovPhase: positiveMetadata(fov[1]),
+        thickness: positiveMetadata(report.slice_thickness_mm)
+      };
+      $('metricMatrix').textContent = `${report.nP ?? 'Unknown'} × ${report.nF ?? 'Unknown'}`;
+      $('sourceMatrix').textContent = `phase: ${sourceDescription(report.source.nP, 'nP')}; readout: ${sourceDescription(report.source.nF, 'nF')}`;
+      $('metricNP').textContent = report.nP ?? 'Unknown';
+      $('sourceNP').textContent = sourceDescription(report.source.nP, 'nP');
+      $('metricRaw').textContent = report.nF_raw ?? 'Unknown';
+      $('sourceRaw').textContent = sourceDescription(report.source.nF_raw, 'nF_raw');
+      $('metricFov').textContent = fov.length ? `${formatNumber(fov[0])} × ${formatNumber(fov[1])} mm` : 'Unknown';
+      $('sourceFov').textContent = sourceDescription(report.source.fov_mm, 'fov_mm');
+      $('metricThickness').textContent = report.slice_thickness_mm == null
+        ? 'Unknown' : `${formatNumber(report.slice_thickness_mm)} mm`;
+      $('sourceThickness').textContent = sourceDescription(report.source.slice_thickness_mm, 'slice_thickness_mm');
+      $('metricRequested').textContent = report.readout_os_requested == null
+        ? 'Unknown' : `${formatNumber(report.readout_os_requested)}×`;
+      $('sourceRequested').textContent = sourceDescription(report.source.readout_os_requested, 'readout_os_requested');
+      const trajectoryEstimate = report.source.oversampling === 'trajectory' && report.oversampling != null;
+      $('metricInferred').textContent = trajectoryEstimate
+        ? `${formatNumber(report.oversampling)}×` : 'Unknown';
+      $('sourceInferred').textContent = trajectoryEstimate
+        ? sourceDescription(report.source.oversampling, 'oversampling')
+        : report.readout_analysis && report.readout_analysis.status === 'not_applicable'
+          ? 'Not applicable; backend-effective value is shown separately'
+          : report.readout_analysis && report.readout_analysis.reason
+          ? report.readout_analysis.reason
+          : 'No compatible physical estimate reported';
+      const analysis = report.readout_analysis || {};
+      const hasPhysicalFov = ['inferred', 'consistent_with_explicit_matrix', 'nonintegral_nominal_matrix']
+        .includes(analysis.status) && Number.isFinite(analysis.acquired_fov_readout_mm);
+      $('metricAcquiredFov').textContent = hasPhysicalFov
+        ? `${formatNumber(analysis.acquired_fov_readout_mm)} mm` : 'Unknown';
+      $('sourceAcquiredFov').textContent = hasPhysicalFov
+        ? sourceDescription('trajectory', 'acquired_fov_readout_mm')
+        : analysis.status === 'not_applicable'
+          ? 'Not available from backend metadata'
+        : analysis.reason || 'No compatible physical estimate reported';
+      $('metricEffective').textContent = report.readout_os_effective == null
+        ? 'Unknown' : `${formatNumber(report.readout_os_effective)}×`;
+      $('sourceEffective').textContent = report.readout_os_effective == null
+        ? 'Not confirmed by the sequence reader'
+        : value('sequence').toLowerCase().endsWith('.mtrk') && report.readout_os_effective === 1
+          ? 'Pinned MTRK behavior: ADC samples are used as written'
+          : sourceDescription(report.source.readout_os_effective, 'readout_os_effective');
+      updateOversamplingStatus(report);
+      const missing = Object.entries(fields).filter(([, number]) => number === null).map(([id]) => ({
+        fovReadout: 'readout FOV', fovPhase: 'phase FOV', thickness: 'slice thickness' }[id]));
+      const matrixMissing = [report.nP == null ? 'Ny (phase lines)' : null, report.nF == null ? 'Nx (readout matrix)' : null]
+        .filter(Boolean);
+      const unresolved = [...matrixMissing, ...missing];
+      const unresolvedNote = ' These are read from the sequence and cannot be entered, so this sequence cannot be run unless its definitions or ADC trajectory establish them.';
+      $('sequenceStatus').textContent = unresolved.length
+        ? `${originLabel(origin)}. Not resolvable: ${unresolved.join(', ')}. ${origin === 'browser' ? 'The browser cannot compute the physical k-space trajectory. Run the page through camrie-playground (Flask) to use the Python reader.' : 'See the reported reason.'}${unresolvedNote}`
+        : `${originLabel(origin)}. Review per-field provenance; the installed Python reader and CLI remain authoritative.`;
+      $('sequenceStatus').className = `info ${unresolved.length ? 'warn' : 'ok'}`;
+      updateResolutionDisplay();
+      update();
+    }
+
+    // Rows of one path input and its units. The run pages use them for maps outside the library; the Library page
+    // adds a file picker (uploaded into the library) to each row.
+    function mapFields(container, prefix, withFile) {
+      for (const map of maps) {
+        const pathLabel = element('label', { textContent: `${map.label} map path (terminal-visible)` });
+        const path = element('input', { id: `${prefix}map_${map.name}`, placeholder: `${map.name}.nii.gz` });
+        if (withFile) {
+          const file = element('input', { type: 'file', accept: '.nii,.nii.gz', id: `${prefix}file_${map.name}` });
+          file.addEventListener('change', () => { if (file.files.length) path.value = file.files[0].name; });
+          path.addEventListener('input', () => { if (file.files.length && file.files[0].name !== path.value) file.value = ''; });
+          pathLabel.append(file);
+        } else {
+          path.addEventListener('input', update);
+        }
+        pathLabel.append(path);
+
+        const unitLabel = element('label', { textContent: 'Units' });
+        const select = element('select', { id: `${prefix}unit_${map.name}` });
+        for (const unit of map.units) select.append(element('option', { value: unit, textContent: unit }));
+        unitLabel.append(select);
+        if (!withFile) select.addEventListener('change', update);
+        container.append(pathLabel, unitLabel);
+      }
+    }
+
+    function methodFields() {
+      const select = $('samplingMethod');
+      for (const method of methodDefinitions) {
+        select.append(element('option', { value: method.name, textContent: method.name }));
+      }
+      select.value = selectedMethod;
+      select.addEventListener('change', () => {
+        selectedMethod = select.value;
+        renderParameters();
+        update();
+      });
+    }
+
+    function parametersUsed() {
+      const method = methodDefinitions.find((item) => item.name === selectedMethod);
+      return new Set(method ? method.parameters : []);
+    }
+
+    function renderParameters() {
+      const holder = $('parameters');
+      holder.replaceChildren();
+      const used = parametersUsed();
+      if (used.has('subdivisions') || used.has('spacing_mm')) {
+        const label = element('label', { className: 'full', textContent: 'Regular / stratified cell sizing' });
+        const select = element('select', { id: 'cellSizeMode' });
+        select.append(
+          element('option', { value: 'auto', textContent: 'Automatic spacing from the sequence (recommended)' }),
+          element('option', { value: 'subdivisions', textContent: 'Subdivisions per reference voxel' }),
+          element('option', { value: 'spacing_mm', textContent: 'Physical point spacing (mm)' })
+        );
+        select.value = cellSizeMode;
+        select.addEventListener('change', () => {
+          cellSizeMode = select.value;
+          renderParameters();
+          update();
+        });
+        label.append(select);
+        holder.append(label);
+        if (cellSizeMode !== 'subdivisions') used.delete('subdivisions');
+        if (cellSizeMode !== 'spacing_mm') used.delete('spacing_mm');
+        if (cellSizeMode !== 'auto') used.delete('auto_scale');
+      } else {
+        used.delete('auto_scale');
+      }
+      for (const [name, definition] of Object.entries(parameterDefinitions)) {
+        if (!used.has(name)) continue;
+        const label = element('label', { className: 'method-param', textContent: definition.label });
+        const input = element('input', {
+          id: `parameter_${name}`,
+          type: definition.vector ? 'text' : 'number',
+          value: definition.defaultValue,
+          placeholder: definition.defaultValue ? '' : 'Required when selected'
+        });
+        if (!definition.vector) {
+          input.min = definition.exclusiveMin ? String(Number.MIN_VALUE) : String(definition.min);
+          if (Number.isFinite(definition.max)) input.max = String(definition.max);
+          input.step = definition.integer ? '1' : 'any';
+        }
+        input.addEventListener('input', () => {
+          if (name === 'spacing_mm') spacingEdited = true;
+          update();
+        });
+        label.append(input);
+        const range = definition.vector
+          ? `Valid range: each value ${definition.integer ? 'integer ' : ''}${definition.min === 0.001 ? '≥ 0.001' : `≥ ${definition.min}`}${Number.isFinite(definition.max) ? ` and ≤ ${definition.max}` : ''}.${name === 'spacing_mm' ? ' Each axis must also fit the simulation-domain extent.' : ''}`
+          : `Valid range: ${definition.exclusiveMin ? '>' : '≥'} ${definition.min}${Number.isFinite(definition.max) ? ` and ≤ ${definition.max}` : ''}${definition.integer ? '; integer' : ''}.`;
+        const packageDefault = definition.defaultValue
+          ? `Package default: ${definition.defaultValue}.`
+          : name === 'spacing_mm'
+            ? 'Default here: the resolution of the reference grid.'
+            : 'Package default: not set.';
+        label.append(element('small', {
+          textContent: `Meaning: ${definition.meaning} Units: ${definition.units}. ${packageDefault} ${range} Accepted syntax: ${definition.syntax}. CLI: ${definition.cli}. ${definition.dependency}`
+        }));
+        holder.append(label);
+        if (name === 'spacing_mm') {
+          const hint = element('div', { id: 'spacingHint', className: 'info' });
+          const reset = element('button', { type: 'button', textContent: 'Use the reference resolution' });
+          reset.addEventListener('click', () => {
+            spacingEdited = false;
+            update();
+          });
+          holder.append(hint, reset);
+        }
+      }
+      const selected = methodDefinitions.find((method) => method.name === selectedMethod);
+      $('methodOrder').textContent = selected ? selected.description : 'Select a sampling method.';
+      refreshDefaultSpacing();
+      refreshSpacingGuide();
+    }
+
+    const MAX_PHASE_CYCLES = 0.5;       // k·d above this aliases; keep identical to isochromats.MAX_PHASE_CYCLES_PER_STEP
+    const MIN_AUTO_SPACING_MM = 0.05;
+    const AXIS_NAMES = ['readout', 'phase', 'slice'];
+
+    // Mirrors isochromats.auto_spacing_mm: d = min(0.5 / k_max, voxel / 2 in plane, thickness / 4 through the slice).
+    function autoSpacing(kExtent, voxel, scale = [1, 1, 1]) {
+      const caps = [voxel[0] / 2, voxel[1] / 2, voxel[2] / 4];
+      return kExtent.map((k, axis) => Math.max(Math.min(k > 0 ? MAX_PHASE_CYCLES / (k * 1e-3) : caps[axis], caps[axis]), MIN_AUTO_SPACING_MM) * scale[axis]);
+    }
+
+    function currentAutoScale() {
+      const input = $('parameter_auto_scale');
+      const entries = input ? input.value.trim().split(/[\s,]+/).map(Number) : [];
+      return entries.length === 3 && entries.every((n) => Number.isFinite(n) && n >= 0.1 && n <= 16) ? entries : [1, 1, 1];
+    }
+
+    function sequenceVoxel() {
+      const report = metadataForCliPath();
+      const ny = positiveMetadata(report && report.nP);
+      const nx = positiveMetadata(report && report.nF);
+      const fov = report && Array.isArray(report.fov_mm) ? report.fov_mm : [];
+      const thickness = positiveMetadata(report && report.slice_thickness_mm);
+      const fx = positiveMetadata(fov[0]);
+      const fy = positiveMetadata(fov[1]);
+      return ny && nx && fx && fy && thickness ? [fx / nx, fy / ny, thickness] : null;
+    }
+
+    // The lattice spacing the form currently describes (null when it cannot be told, or is automatic).
+    function currentLatticeSpacing() {
+      const numbers = (id) => {
+        const input = $(id);
+        const entries = input ? input.value.trim().split(/[\s,]+/).map(Number) : [];
+        return entries.length === 3 && entries.every((n) => Number.isFinite(n) && n > 0) ? entries : null;
+      };
+      if (cellSizeMode === 'spacing_mm') return numbers('parameter_spacing_mm');
+      if (cellSizeMode === 'subdivisions') {
+        const counts = numbers('parameter_subdivisions');
+        const resolution = referenceResolution();
+        return counts && resolution ? resolution.map((v, axis) => v / counts[axis]) : null;
+      }
+      return null;
+    }
+
+    function refreshSpacingGuide() {
+      const guide = $('spacingGuide');
+      if (!guide) return;
+      const lattice = parametersUsed().has('spacing_mm');       // regular and stratified
+      guide.hidden = !lattice;
+      if (!lattice) return;
+      const live = $('spacingGuideLive');
+      const report = metadataForCliPath();
+      const k = report && Array.isArray(report.k_extent_per_m) ? report.k_extent_per_m : null;
+      const voxel = sequenceVoxel();
+      if (!k || !voxel) {
+        live.className = 'info';
+        live.textContent = 'This sequence\'s gradient moments are not known yet: choose a .seq sequence while camrie-playground (the server) is running, and this box shows the automatic spacing and whether the current spacing is safe. spacing auto works without it, because it reads the file when the run starts.';
+        return;
+      }
+      const scale = cellSizeMode === 'auto' ? currentAutoScale() : [1, 1, 1];
+      const auto = autoSpacing(k, voxel, scale);
+      const lines = [`Largest gradient moment of this sequence (readout, phase, slice): ${k.map((v) => formatNumber(v, 4)).join(' · ')} 1/m. Automatic spacing${scale.some((n) => n !== 1) ? ` (with the multiplier)` : ''}: ${auto.map((v) => formatNumber(v, 3)).join(' × ')} mm.`];
+      let unsafe = false;
+      const jitterInput = $('parameter_jitter');
+      const coherent = selectedMethod === 'regular' || (jitterInput && Number(jitterInput.value) < 0.25);
+      if (cellSizeMode === 'auto' && scale.every((n) => n <= 1)) {
+        lines.push('The run uses the automatic spacing, so every axis stays at or below 0.5 cycles per point.');
+      } else if (cellSizeMode === 'auto') {
+        lines.push(`The multiplier uses about ${formatNumber(100 / scale.reduce((a, b) => a * b, 1), 3)}% of the automatic isochromat count.`);
+        auto.forEach((d, axis) => {
+          const cycles = k[axis] * d * 1e-3;
+          if (coherent && cycles > MAX_PHASE_CYCLES + 1e-9) {
+            unsafe = true;
+            lines.push(`WARNING ${AXIS_NAMES[axis]}: ${formatNumber(cycles, 3)} cycles per point (limit 0.5): expect ghosting. Use stratified with jitter 1, or lower the multiplier.`);
+          }
+        });
+        if (!unsafe) lines.push(coherent ? 'Every axis is still within the limit.' : 'The lattice is jittered, so remaining aliasing shows as noise rather than coherent ghosts.');
+      } else if (!coherent) {
+        lines.push('This stratified lattice is jittered, so aliasing shows as noise rather than coherent ghosts.');
+      } else {
+        const current = currentLatticeSpacing();
+        if (!current) {
+          lines.push('Enter a valid spacing to check it.');
+        } else {
+          current.forEach((d, axis) => {
+            const cycles = k[axis] * d * 1e-3;
+            if (cycles > MAX_PHASE_CYCLES + 1e-9) {
+              unsafe = true;
+              lines.push(`WARNING ${AXIS_NAMES[axis]}: ${formatNumber(d, 3)} mm advances the phase ${formatNumber(cycles, 3)} cycles per point (limit 0.5): expect ghosting. Use ≤ ${formatNumber(auto[axis], 3)} mm or choose Automatic spacing.`);
+            }
+          });
+          if (!unsafe) lines.push('The current spacing is within the limit on every axis (at most 0.5 cycles per point).');
+        }
+      }
+      live.className = `info ${unsafe ? 'warn' : 'ok'}`;
+      live.textContent = lines.join(' ');
+    }
+
+    // The resolution of the reference grid, as the physical spacing of a regular lattice: the nominal sequence
+    // resolution (readout, phase, slice) or the voxel size of the selected library body model.
+    function referenceResolution() {
+      if (value('reference') === 'body') {
+        const entry = currentBodyEntry();
+        return entry && entry.grid ? entry.grid.spacing_mm : null;
+      }
+      const report = metadataForCliPath();
+      const ny = positiveMetadata(report && report.nP);
+      const nx = positiveMetadata(report && report.nF);
+      const fov = report && Array.isArray(report.fov_mm) ? report.fov_mm : [];
+      const readoutFov = positiveMetadata(fov[0]);
+      const phaseFov = positiveMetadata(fov[1]);
+      const thickness = positiveMetadata(report && report.slice_thickness_mm);
+      return ny && nx && readoutFov && phaseFov && thickness ? [readoutFov / nx, phaseFov / ny, thickness] : null;
+    }
+
+    function refreshDefaultSpacing() {
+      const input = $('parameter_spacing_mm');
+      if (!input) return;
+      const resolution = referenceResolution();
+      // Rounded up: a spacing slightly below the exact resolution could add a lattice point (ceil(L / s)).
+      const text = resolution ? resolution.map((number) => formatNumber(Math.ceil(number * 1e6 - 1e-6) / 1e6, 6)).join(' ') : '';
+      if (!spacingEdited && input.value !== text) input.value = text;
+      const grid = value('reference') === 'body' ? 'body-model voxel size' : 'sequence resolution (readout × phase × slice)';
+      $('spacingHint').textContent = resolution
+        ? `Reference resolution (${grid}): ${text} mm.${spacingEdited ? ' The field was edited.' : ' The field follows it.'}`
+        : `The ${grid} is not known yet: ${value('reference') === 'body'
+          ? 'select a body model from the library' : 'select a sequence from the library'}, or enter the spacing.`;
+    }
+
+    function validateAffine(affine, spacing, errors) {
+      if (!Array.isArray(affine) || affine.length !== 4 ||
+          affine.some((row) => !Array.isArray(row) || row.length !== 4 ||
+            row.some((number) => typeof number !== 'number' || !Number.isFinite(number)))) {
+        errors.push('Affine must be a finite numeric 4×4 matrix');
+        return false;
+      }
+      if (affine[3].some((number, index) => number !== [0, 0, 0, 1][index])) {
+        errors.push('Affine last row must be [0, 0, 0, 1]');
+      }
+      const columns = [0, 1, 2].map((index) => affine.slice(0, 3).map((row) => row[index]));
+      const dot = (a, b) => a.reduce((sum, component, index) => sum + component * b[index], 0);
+      for (let index = 0; index < 3; index++) {
+        const magnitude = Math.hypot(...columns[index]);
+        if (!magnitude || Math.abs(magnitude - spacing[index]) > 0.001 * spacing[index]) {
+          errors.push(`Affine column ${index + 1} spacing conflicts with nominal geometry`);
+        }
+        for (let other = 0; other < index; other++) {
+          const denominator = magnitude * Math.hypot(...columns[other]);
+          if (denominator && Math.abs(dot(columns[index], columns[other]) / denominator) > 0.001) {
+            errors.push('Affine columns must be orthogonal');
+          }
+        }
+      }
+      return true;
+    }
+
+    function readParameters(errors) {
+      const used = parametersUsed();
+      const parameters = {};
+      if ((used.has('subdivisions') || used.has('spacing_mm')) && cellSizeMode === 'auto') {
+        parameters.spacing_mm = 'auto';
+        const scaleInput = $('parameter_auto_scale');
+        const scale = scaleInput ? scaleInput.value.trim().split(/[\s,]+/).map(Number) : [1, 1, 1];
+        if (scale.length !== 3 || scale.some((n) => !Number.isFinite(n) || n < 0.1 || n > 16)) {
+          errors.push('Automatic spacing multiplier: expected three values from 0.1 to 16');
+        } else if (scale.some((n) => n !== 1)) {
+          parameters.auto_scale = scale;
+        }
+      } else if (used.has('subdivisions') || used.has('spacing_mm')) {
+        const name = cellSizeMode;
+        const definition = parameterDefinitions[name];
+        const input = $(`parameter_${name}`);
+        const raw = input ? input.value.trim() : '';
+        const entries = raw ? raw.split(/[\s,]+/).map(Number) : [];
+        if (entries.length !== 3 || entries.some((number) => !Number.isFinite(number) ||
+            number < definition.min || number > definition.max ||
+            (definition.integer && !Number.isInteger(number)))) {
+          errors.push(!raw && name === 'spacing_mm'
+            ? `Physical point spacing: select a ${value('reference') === 'body' ? 'body model' : 'sequence'} from the library so its resolution can be used, or enter the spacing`
+            : `${definition.label}: expected three values in range`);
+        } else {
+          parameters[name] = entries;
+        }
+      }
+      for (const [name, definition] of Object.entries(parameterDefinitions)) {
+        if (!used.has(name) || name === 'subdivisions' || name === 'spacing_mm' || name === 'auto_scale') continue;
+        const input = $(`parameter_${name}`);
+        const parsed = finiteNumber(input.id, errors, {
+          label: definition.label, min: definition.min, max: definition.max,
+          integer: definition.integer, exclusiveMin: definition.exclusiveMin
+        });
+        if (parsed !== null) parameters[name] = parsed;
+      }
+      if (parameters.refined_samples !== undefined && parameters.base_samples !== undefined &&
+          parameters.refined_samples < parameters.base_samples) {
+        errors.push('Refined samples must be greater than or equal to base samples');
+      }
+      if (parameters.min_cell_mm !== undefined && parameters.max_cell_mm !== undefined &&
+          parameters.min_cell_mm > parameters.max_cell_mm) {
+        errors.push('Minimum cell edge must be less than or equal to maximum cell edge');
+      }
+      if (parameters.min_cell_mm !== undefined && parameters.max_cell_mm === undefined &&
+          parameters.min_cell_mm > Number(parameterDefinitions.max_cell_mm.defaultValue)) {
+        errors.push('Minimum cell edge cannot exceed the default maximum cell edge (4 mm)');
+      }
+      if (parameters.max_cell_mm !== undefined && parameters.min_cell_mm === undefined &&
+          Number(parameterDefinitions.min_cell_mm.defaultValue) > parameters.max_cell_mm) {
+        errors.push('Maximum cell edge cannot be less than the default minimum cell edge (0.5 mm)');
+      }
+      return parameters;
+    }
+
+    const pathLabels = {
+      sequence: 'select a sequence from the library', map_rho: 'select a body model from the library',
+      map_t1: null, map_t2: null
+    };
+
+    function requiredPath(id, errors) {
+      const path = value(id);
+      if (!path || /[\r\n\x00]/.test(path)) {
+        const message = id in pathLabels ? pathLabels[id] : `${id}: path required`;
+        if (message && !errors.includes(message)) errors.push(message);
+      }
+      return path;
+    }
+
+    function buildConfiguration(errors, supportingFiles) {
+      requiredPath('sequence', errors);
+      const sequence = sequencePathForCli();
+      if (sequence && !/\.(seq|mtrk)$/i.test(sequence)) errors.push('Sequence path must end in .seq or .mtrk');
+      const cliMetadata = metadataForCliPath();
+      // The matrix, FOV and slice thickness are read from the sequence and can never be entered.
+      const reportFov = cliMetadata && Array.isArray(cliMetadata.fov_mm) ? cliMetadata.fov_mm : [];
+      const ny = positiveMetadata(cliMetadata && cliMetadata.nP);
+      const nx = positiveMetadata(cliMetadata && cliMetadata.nF);
+      const readoutFov = positiveMetadata(reportFov[0]);
+      const phaseFov = positiveMetadata(reportFov[1]);
+      const thickness = positiveMetadata(cliMetadata && cliMetadata.slice_thickness_mm);
+      if (cliMetadata) {
+        const unreadable = [ny === null || nx === null ? 'matrix (Ny × Nx)' : null,
+          readoutFov === null || phaseFov === null ? 'FOV' : null, thickness === null ? 'slice thickness' : null]
+          .filter(Boolean);
+        if (unreadable.length) {
+          errors.push(`The sequence does not encode its ${unreadable.join(', ')}; these cannot be supplied, so it cannot be run`);
+        }
+      }
+      const b0 = finiteNumber('b0', errors, { label: 'B0', min: 0, exclusiveMin: true });
+      updateResolutionDisplay();
+
+      const body = {};
+      const units = {};
+      for (const map of maps) {
+        const path = value(`map_${map.name}`);
+        if (map.name !== 'delta_w' || path) {
+          requiredPath(`map_${map.name}`, errors);
+          body[map.name] = resolveExternalPath(path);
+          units[map.name] = value(`unit_${map.name}`);
+        }
+      }
+      if (!('delta_w' in body)) body.delta_w = null;
+      body.units = units;
+
+      const sliceCount = finiteNumber('numSlices', errors, { label: 'Number of slices', min: 1, integer: true });
+      const gap = finiteNumber('sliceGap', errors, { label: 'Slice gap', min: 0 });
+      const prescriptionMode = value('prescriptionMode');
+      const prescription = { num_slices: sliceCount, slice_gap_mm: gap };
+      let affine = null;
+      let normal = null;
+      let isocenter = null;
+      let translation = null;
+      if (prescriptionMode === 'normal') {
+        normal = vector('normal', 3, errors, { label: 'Slice normal' });
+        if (normal && Math.hypot(...normal) < 1e-12) errors.push('Slice normal cannot be zero');
+        const rawCenter = value('isocenter');
+        if (rawCenter) isocenter = vector('isocenter', 3, errors, { label: 'Isocenter (LPS mm)' });
+        prescription.slice_normal = normal;
+        if (isocenter) prescription.isocenter_mm = isocenter;
+      } else if (prescriptionMode === 'rotation') {
+        normal = vector('rotationPlane', 3, errors, { label: 'Starting plane normal' });
+        const angles = [
+          finiteNumber('rotationX', errors, { label: 'LPS X rotation' }),
+          finiteNumber('rotationY', errors, { label: 'LPS Y rotation' }),
+          finiteNumber('rotationZ', errors, { label: 'In-plane rotation' })
+        ];
+        translation = vector('translation', 3, errors, { label: 'Translation (LPS mm)' });
+        const rawCenter = value('baseCenter');
+        if (rawCenter) isocenter = vector('baseCenter', 3, errors, { label: 'Base center (LPS mm)' });
+        prescription.slice_normal = normal;
+        prescription.rotation_deg = angles;
+        prescription.translation_mm = translation;
+        if (isocenter) prescription.isocenter_mm = isocenter;
+      } else {
+        try {
+          affine = JSON.parse(value('affineInput'));
+        } catch (error) {
+          errors.push(`Affine JSON: ${error.message}`);
+        }
+        if (affine && (!ny || !nx || !readoutFov || !phaseFov || !thickness)) {
+          errors.push('A full affine requires known matrix, FOV, and slice thickness');
+          $('affineText').textContent = 'Affine needs complete nominal geometry.';
+        } else if (affine && validateAffine(affine, [readoutFov / nx, phaseFov / ny, thickness + gap], errors)) {
+          prescription.affine = affine;
+          $('affineText').textContent = JSON.stringify(
+            affine.map((row) => row.map((number) => Number(number.toFixed(8)))), null, 2
+          );
+        } else {
+          $('affineText').textContent = 'Affine is incomplete or invalid.';
+        }
+      }
+
+      const parameters = readParameters(errors);
+      if (value('reference') === 'body' &&
+          ['poisson_disk', 'octree_adaptive'].includes(selectedMethod)) {
+        errors.push(`${selectedMethod} requires sequence reference`);
+      }
+      const margin = vector('margin', 3, errors, { label: 'Margin (readout phase slice)', min: 0 });
+      const seedRaw = value('seed');
+      const seed = seedRaw ? finiteNumber('seed', errors, {
+        label: 'Seed', min: 0, max: 4294967295, integer: true
+      }) : null;
+      const acquisition = { sequence, b0 };
+      const gpuSlices = value('device') === 'gpu'
+        ? finiteNumber('gpuSlices', errors, { label: 'GPU slices', min: 1, integer: true }) : 1;
+      const config = {
+        body_model: body,
+        acquisition,
+        prescription,
+        isochromats: {
+          reference: value('reference'), methods: [selectedMethod], parameters, margin_mm: margin, seed
+        },
+        execution: {
+          device: value('device'),
+          cpu_percent: finiteNumber('cpuPercent', errors, { label: 'CPU limit', min: 1, max: 100 }),
+          ...(gpuSlices > 1 ? { gpu_slices: gpuSlices } : {})
+        },
+        reconstruction: {
+          module: value('reconstruction'), filter: value('filter'),
+          image_oversampling: value('imageOversampling'),
+          kspace_oversampling: value('kspaceOversampling')
+        },
+        output: {
+          dir: requiredPath('output', errors),
+          save_complex: checked('saveComplex'), save_raw: checked('saveRaw'),
+          save_isochromats: checked('saveIsochromats'), debug: checked('debug')
+        }
+      };
+      return { config, units, normal, isocenter, translation, affine, seed };
+    }
+
+    function renderRunCommand(built, supportingFiles) {
+      const args = ['conda', 'run', '--no-capture-output', '-n', 'koma', 'camrie', 'run'];
+      const body = built.config.body_model;
+      for (const name of ['rho', 't1', 't2', 'delta_w']) {
+        if (body[name]) args.push(name === 'delta_w' ? '--delta-w' : `--${name}`, body[name]);
+        if (body[name] && body.units[name] !== defaultUnits[name]) {
+          args.push(`--${name.replace('_', '-')}-unit`, body.units[name]);
+        }
+      }
+      args.push('--sequence', built.config.acquisition.sequence, '--b0', built.config.acquisition.b0);
+      if (built.affine) {
+        args.push('--affine', JSON.stringify(built.affine));
+      } else {
+        if (value('prescriptionMode') === 'rotation') {
+          args.push('--normal', ...built.normal);
+          if (built.isocenter) args.push('--isocenter', ...built.isocenter);
+          args.push('--rotation-deg', value('rotationX'), value('rotationY'), value('rotationZ'));
+          args.push('--translation-mm', ...built.translation);
+        } else {
+          args.push('--normal', ...built.normal);
+        }
+        if (value('prescriptionMode') !== 'rotation' && built.isocenter) {
+          args.push('--isocenter', ...built.isocenter);
+        }
+      }
+      const prescription = built.config.prescription;
+      args.push('--num-slices', prescription.num_slices, '--slice-gap-mm', prescription.slice_gap_mm);
+      const isochromats = built.config.isochromats;
+      args.push('--reference', isochromats.reference, '--method', ...isochromats.methods,
+        '--margin-mm', ...isochromats.margin_mm);
+      if (isochromats.seed !== null) args.push('--seed', isochromats.seed);
+      for (const [name, parameter] of Object.entries(isochromats.parameters)) {
+        args.push(`--${name.replace(/_/g, '-')}`, ...(Array.isArray(parameter) ? parameter : [parameter]));
+      }
+      const execution = built.config.execution;
+      args.push('--device', execution.device);
+      if (execution.cpu_percent !== 100) args.push('--cpu-percent', execution.cpu_percent);
+      if (execution.gpu_slices) args.push('--gpu-slices', execution.gpu_slices);
+      const reconstruction = built.config.reconstruction;
+      args.push('--reconstruction', reconstruction.module, '--filter', reconstruction.filter,
+        '--image-oversampling', reconstruction.image_oversampling,
+        '--kspace-oversampling', reconstruction.kspace_oversampling,
+        '--output-dir', built.config.output.dir);
+      for (const [key, flag] of [
+        ['save_complex', '--save-complex'], ['save_raw', '--save-raw'],
+        ['save_isochromats', '--save-isochromats'], ['debug', '--debug']
+      ]) {
+        if (built.config.output[key]) args.push(flag);
+      }
+      const commands = [renderTokens(args)];
+      return withWorkingDirectory(commands);
+    }
+
+    function chainCommands(commands) {
+      if (value('shell') === 'bash') return commands.join(' && \\\n');
+      return commands.map((command, index) => index < commands.length - 1
+        ? `${command}; if ($LASTEXITCODE -ne 0) { throw 'Previous command failed' }`
+        : command).join('\n');
+    }
+
+    function renderRawCommand() {
+      const raw = value('rawPath');
+      const output = value('rawOutput');
+      if (!raw || !output) {
+        $('rawCommand').textContent = 'Enter a raw archive path and output directory.';
+        $('copyRawCommand').disabled = true;
+        return;
+      }
+      const args = ['conda', 'run', '--no-capture-output', '-n', 'koma', 'camrie', 'reconstruct',
+        '--raw', raw, '--output-dir', output];
+      for (const [id, flag] of [
+        ['rawReconstruction', '--reconstruction'], ['rawFilter', '--filter'],
+        ['rawImageOS', '--image-oversampling'], ['rawKspaceOS', '--kspace-oversampling']
+      ]) {
+        if (value(id)) args.push(flag, value(id));
+      }
+      if (value('rawComplex')) args.push(value('rawComplex') === 'yes' ? '--save-complex' : '--no-save-complex');
+      $('rawCommand').textContent = withWorkingDirectory([renderTokens(args)]);
+      $('copyRawCommand').disabled = false;
+    }
+
+    // Batch: the form is the base configuration; the variants of the one thing that varies are appended on the right
+    // and everything else stays as in the base. "sampling" runs are the sampling setups added by hand; sequence and
+    // body-model batches append library entries, with the base as an optional first run.
+    let batchType = 'sampling';
+    const batchVariants = { sequences: [], body_models: [] };
+    const batchTypeHelp = {
+      sampling: 'Compare isochromat sampling methods or parameters on the base acquisition and body model.',
+      sequences: 'Run the base configuration with other sequences, for example to compare contrasts or resolutions.',
+      body_models: 'Run the base configuration with other body models, for example different phantoms or resolutions.'
+    };
+    const baseFileName = (path) => String(path || '').split(/[\\/]/).pop();
+    const baseFolderName = (path) => String(path || '').split(/[\\/]/).slice(-2, -1)[0] || '';
+
+    function bodyVariant(entry) {
+      return {
+        key: entry.maps.rho, name: entry.name, description: entry.maps.rho.replace(/[\\/][^\\/]*$/, ''),
+        override: { body_model: { rho: entry.maps.rho, t1: entry.maps.t1, t2: entry.maps.t2,
+          delta_w: entry.maps.delta_w || null, units: { ...entry.units } } }
+      };
+    }
+
+    function sequenceVariant(path) {
+      return {
+        key: path, name: baseFileName(path).replace(/\.(seq|mtrk)$/i, ''), description: path,
+        override: { acquisition: { sequence: path } }
+      };
+    }
+
+    // The base configuration as a run of the batch type that varies.
+    function baseBatchRun() {
+      if (!currentConfig || !currentConfigReady) return null;
+      let run;
+      if (batchType === 'sequences') {
+        run = sequenceVariant(currentConfig.acquisition.sequence);
+      } else {
+        const body = currentConfig.body_model;
+        const entry = currentBodyEntry();
+        run = entry ? bodyVariant(entry) : {
+          key: body.rho, name: slug(baseFolderName(body.rho)) || 'body', description: baseFolderName(body.rho) || body.rho,
+          override: { body_model: { rho: body.rho, t1: body.t1, t2: body.t2, delta_w: body.delta_w || null, units: { ...body.units } } }
+        };
+      }
+      return { ...run, name: `${run.name} (base)`, base: true };
+    }
+
+    function derivedBatchRuns() {
+      if (batchType === 'sampling') return [];
+      const runs = [...batchVariants[batchType]];
+      const base = checked('batchIncludeBase') ? baseBatchRun() : null;
+      return base ? [base, ...runs] : runs;
+    }
+
+    function addBatchVariant(type, key) {
+      const status = $('batchAddStatus');
+      status.hidden = false;
+      status.className = 'info warn';
+      const item = type === 'sequences'
+        ? ([...$('sequenceLibrary').options].some((option) => option.value === key) ? sequenceVariant(key) : null)
+        : (bodyEntries.has(key) ? bodyVariant(bodyEntries.get(key)) : null);
+      if (!item) {
+        status.textContent = `Choose a ${type === 'sequences' ? 'sequence' : 'body model'} to append.`;
+        return false;
+      }
+      const base = baseBatchRun();
+      if ((base && base.key === item.key) || batchVariants[type].some((variant) => variant.key === item.key)) {
+        status.textContent = `${item.name} is ${base && base.key === item.key ? 'the base configuration' : 'already in the batch'}.`;
+        return false;
+      }
+      batchVariants[type].push(item);
+      status.hidden = true;
+      return true;
+    }
+
+    // The shared configuration of a batch. Sequences and body models differ in resolution, so with the default
+    // spacing (the reference resolution) every run uses one isochromat per voxel of its own reference grid.
+    function batchSharedConfig() {
+      const shared = JSON.parse(JSON.stringify(currentConfig));
+      const parameters = shared.isochromats.parameters;
+      if (batchType !== 'sampling' && !spacingEdited && Array.isArray(parameters.spacing_mm)) {
+        delete parameters.spacing_mm;
+        parameters.subdivisions = [1, 1, 1];
+      }
+      return shared;
+    }
+
+    // One line about the base configuration (the form on the left), so the effect of the appended variants is clear.
+    function renderBatchBase() {
+      const box = $('batchBaseSummary');
+      if (!currentConfig) { box.textContent = ''; return; }
+      const iso = currentConfig.isochromats || {};
+      box.textContent = currentConfigReady
+        ? `Base: sequence ${baseFileName(currentConfig.acquisition.sequence)} · body model ${currentBodyEntry() ? currentBodyEntry().name : baseFolderName(currentConfig.body_model.rho)}` +
+          `${currentConfig.body_model.delta_w ? ' (with off-resonance)' : bodyEntryWithoutOffResonance() ? ' (off-resonance map not used)' : ''} · ` +
+          `B0 ${currentConfig.acquisition.b0} T · ${currentConfig.prescription.num_slices} slice(s) · ${iso.reference} reference, ${(iso.methods || []).join('+')} ${JSON.stringify(iso.parameters || {})}`
+        : 'The base configuration on the left is not complete yet.';
+      box.className = `info ${currentConfigReady ? 'ok' : 'warn'}`;
+    }
+
+    function renderBatchRuns() {
+      const holder = $('batchRunsList');
+      holder.replaceChildren();
+      if (batchType !== 'sampling') {
+        const runs = derivedBatchRuns();
+        if (!runs.length) {
+          holder.append(element('p', { className: 'muted', textContent: batchType === 'sequences'
+            ? 'No sequences appended yet.' : 'No body models appended yet.' }));
+          return;
+        }
+        runs.forEach((run, index) => {
+          const card = element('div', { className: 'batch-run' });
+          const header = element('div', { className: 'row' });
+          header.append(element('strong', { textContent: `Run ${index + 1}: ${run.name}` }));
+          if (!run.base) {
+            const remove = element('button', { type: 'button', textContent: 'Remove' });
+            remove.addEventListener('click', () => {
+              batchVariants[batchType].splice(batchVariants[batchType].indexOf(batchVariants[batchType].find((v) => v.key === run.key)), 1);
+              update();
+            });
+            header.append(remove);
+          }
+          card.append(header, element('p', { className: 'muted', textContent: run.description }));
+          holder.append(card);
+        });
+        return;
+      }
+      if (!batchRuns.length) {
+        holder.append(element('p', { className: 'muted', textContent: 'No sampling variants added yet.' }));
+        return;
+      }
+      batchRuns.forEach((run, index) => {
+        const card = element('div', { className: 'batch-run' });
+        const header = element('div', { className: 'row' });
+        const name = element('input', { value: run.name });
+        name.setAttribute('aria-label', `Run ${index + 1} name`);
+        name.addEventListener('input', () => {
+          run.name = name.value;
+          renderBatchCommand();
+        });
+        const nameLabel = element('label', { textContent: `Run ${index + 1} name` });
+        nameLabel.append(name);
+        const remove = element('button', { type: 'button', textContent: 'Remove' });
+        remove.addEventListener('click', () => {
+          batchRuns.splice(index, 1);
+          renderBatchRuns();
+          renderBatchCommand();
+        });
+        header.append(nameLabel, remove);
+        const config = element('pre', { textContent: JSON.stringify(run.isochromats, null, 2) });
+        card.append(header, config);
+        holder.append(card);
+      });
+    }
+
+    function buildBatchSpec() {
+      if (!currentConfigReady) return { error: 'Complete and validate the shared run configuration first.' };
+      const outputDir = value('batchOutputDir');
+      const spec = { format: 'camrie-playground-experiment', version: 1, batch_type: batchType, output_dir: outputDir };
+      let runs;
+      if (batchType === 'sampling') {
+        if (!batchRuns.length) return { error: 'Add at least one sampling setup.' };
+        runs = batchRuns.map((run) => ({ name: run.name, isochromats: JSON.parse(JSON.stringify(run.isochromats)) }));
+        spec.shared_config = JSON.parse(JSON.stringify(currentConfig));
+      } else {
+        const derived = derivedBatchRuns();
+        if (!batchVariants[batchType].length) {
+          return { error: batchType === 'sequences' ? 'Append at least one other sequence to vary.' : 'Append at least one other body model to vary.' };
+        }
+        if (batchType === 'sequences' && value('prescriptionMode') === 'affine') {
+          return { error: 'A full affine belongs to one sequence grid; use a slice normal or rotations for a sequence batch.' };
+        }
+        runs = derived.map((run) => ({ name: run.name, ...run.override }));
+        spec.shared_config = batchSharedConfig();
+      }
+      if (!outputDir || /[\r\n\x00]/.test(outputDir)) return { error: 'Enter a valid batch output directory.' };
+      const names = new Set();
+      for (const [index, run] of runs.entries()) {
+        const name = String(run.name || '').trim() || `run-${index + 1}`;
+        if (names.has(name.toLowerCase())) return { error: `Run name "${name}" is duplicated.` };
+        names.add(name.toLowerCase());
+        run.name = name;
+      }
+      spec.runs = runs;
+      return { spec };
+    }
+
+    // The two "append" selectors list the library; they are refilled when the library is (re)loaded.
+    function renderBatchAddSelects() {
+      const sequences = $('batchSequenceAdd');
+      const bodies = $('batchBodyAdd');
+      const previous = [value('batchSequenceAdd'), value('batchBodyAdd')];
+      sequences.replaceChildren(element('option', { value: '', textContent: 'Select a sequence…' }));
+      bodies.replaceChildren(element('option', { value: '', textContent: 'Select a body model…' }));
+      for (const option of [...$('sequenceLibrary').options].filter((item) => item.value)) {
+        sequences.append(element('option', { value: option.value, textContent: option.textContent }));
+      }
+      for (const entry of bodyEntries.values()) bodies.append(element('option', { value: entry.name, textContent: entry.name }));
+      if ([...sequences.options].some((option) => option.value === previous[0])) sequences.value = previous[0];
+      if (bodyEntries.has(previous[1])) bodies.value = previous[1];
+    }
+
+    function setBatchType(type) {
+      batchType = type;
+      $('batchTypeHelp').textContent = batchTypeHelp[type];
+      $('batchSamplingPanel').hidden = type !== 'sampling';
+      $('batchSequencesPanel').hidden = type !== 'sequences';
+      $('batchBodiesPanel').hidden = type !== 'body_models';
+      $('batchBaseRow').hidden = type === 'sampling';
+      $('batchAddStatus').hidden = true;
+      update();
+    }
+
+    function renderBatchCommand() {
+      const built = buildBatchSpec();
+      currentBatchSpec = built.spec || null;
+      $('batchCommandStatus').className = `info ${built.error ? 'warn' : 'ok'}`;
+      $('batchCommandStatus').textContent = built.error
+        ? built.error
+        : 'Batch JSON ready. The runner validates all variants before starting and refuses to overwrite an existing output directory.';
+      if (built.error) {
+        $('batchCommand').textContent = 'Add a valid batch configuration to generate the command.';
+        $('copyBatchCommand').disabled = true;
+        $('downloadBatchConfig').disabled = true;
+        return;
+      }
+      const args = ['conda', 'run', '--no-capture-output', '-n', 'koma', 'camrie', 'experiment', '--config',
+        value('batchConfigPath') || 'camrie_experiment.json'];
+      if (checked('batchResume')) args.push('--resume');
+      const commands = [renderTokens(args)];
+      $('batchCommand').textContent = withWorkingDirectory(commands);
+      $('copyBatchCommand').disabled = false;
+      $('downloadBatchConfig').disabled = false;
+    }
+
+    function renderExperimentReport(report) {
+      if (!report || report.format !== 'camrie-playground-results' || report.version !== 1 ||
+          !Array.isArray(report.runs)) {
+        throw new Error('Unsupported or malformed experiment results JSON.');
+      }
+      const results = $('experimentReportResults');
+      results.replaceChildren();
+      const completed = report.runs.filter((run) => run.status === 'completed').length;
+      const failed = report.runs.filter((run) => run.status === 'failed').length;
+      $('experimentReportSummary').textContent =
+        `${report.batch_type ? `${{ sampling: 'Sampling', sequences: 'Sequence', body_models: 'Body-model' }[report.batch_type] || report.batch_type} batch · ` : ''}` +
+        `${report.status || 'unknown'} · ${completed} completed · ${failed} failed · ${report.runs.length} total` +
+        (report.output_dir ? ` · Output: ${report.output_dir}` : '');
+      for (const [index, run] of report.runs.entries()) {
+        const card = element('article', { className: 'experiment-card' });
+        card.append(element('h3', { textContent: run.name || `Run ${index + 1}` }));
+        const config = run.config || {};
+        const baseName = (path) => String(path || '').split(/[\\/]/).pop();
+        const folder = (path) => String(path || '').split(/[\\/]/).slice(-2, -1)[0];
+        const iso = config.isochromats || {};
+        card.append(element('p', { className: 'muted', textContent:
+          `Sequence ${baseName(config.acquisition && config.acquisition.sequence) || '?'} · ` +
+          `Body model ${folder(config.body_model && config.body_model.rho) || '?'} · ` +
+          `${iso.reference || '?'} reference, ${(iso.methods || []).join('+') || '?'} ${JSON.stringify(iso.parameters || {})}` }));
+        const state = element('div', {
+          className: `info ${run.status === 'completed' ? 'ok' : run.status === 'failed' ? 'err' : 'warn'}`,
+          textContent: `${run.status || 'unknown'}${Number.isFinite(run.duration_seconds) ? ` · ${run.duration_seconds}s` : ''}`
+        });
+        card.append(state);
+        if (run.error) card.append(element('p', { className: 'info err', textContent: run.error }));
+        if (run.preview_data_uri && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(run.preview_data_uri)) {
+          const image = element('img', {
+            src: run.preview_data_uri,
+            alt: `${run.name || `Run ${index + 1}`} reconstruction, slice ${run.preview_slice_index ?? 0}`
+          });
+          card.append(image);
+        } else {
+          card.append(element('p', {
+            className: 'muted',
+            textContent: run.preview_error || 'No embedded reconstruction preview is available yet.'
+          }));
+        }
+        if (run.sampling_summary) {
+          card.append(element('h4', { textContent: 'Sampling summary' }));
+          card.append(element('pre', { textContent: JSON.stringify(run.sampling_summary, null, 2) }));
+        }
+        card.append(element('h4', { textContent: 'Run configuration' }));
+        card.append(element('pre', { textContent: JSON.stringify(run.config || {}, null, 2) }));
+        if (run.reconstruction_path) {
+          card.append(element('p', { className: 'muted', textContent: `Image file: ${run.reconstruction_path}` }));
+        }
+        results.append(card);
+      }
+    }
+
+    // The sequence selector follows the sequence path: a path that is not a library sequence (a pasted command,
+    // for example) clears the selection and shows a note.
+    function syncSequenceLibrarySelection() {
+      const select = $('sequenceLibrary');
+      const path = value('sequence');
+      const listed = select.options.length > 1;
+      const inLibrary = listed && [...select.options].some((option) => option.value && option.value === path);
+      if (listed) select.value = inLibrary ? path : '';
+      $('sequenceOutsideLibrary').hidden = !listed || !path || inLibrary;
+    }
+
+    const slug = (text) => String(text).replace(/[^A-Za-z0-9.+]+/g, '-').replace(/^-+|-+$/g, '');
+
+    // An output name that encodes the main features of the experiment. In a sequence (body-model) batch the
+    // sequence (body model) is what varies, so its name is replaced by the number of runs.
+    function encodedExperimentName(batch) {
+      const sequence = slug(value('sequence').split(/[\\/]/).pop().replace(/\.(seq|mtrk)$/i, '')) || 'sequence';
+      const entry = currentBodyEntry();
+      const folder = value('map_rho').split(/[\\/]/).slice(-2, -1)[0];
+      const body = slug(entry ? entry.name : folder || 'body');
+      const b0 = Number(value('b0'));
+      const features = [];
+      if (!(batch && batchType === 'sequences')) features.push(sequence);
+      if (!(batch && batchType === 'body_models')) features.push(body);
+      if (!(batch && batchType === 'body_models')) {
+        if (value('map_delta_w')) features.push('dw');
+        else if (bodyEntryWithoutOffResonance()) features.push('nodw');
+      }
+      if (b0 > 0) features.push(`B0-${formatNumber(b0, 3)}T`);
+      const slices = Number(value('numSlices'));
+      if (slices >= 1) features.push(`${slices}sl`);
+      if (batch && batchType === 'sequences') features.push(`${derivedBatchRuns().length}seq`);
+      if (batch && batchType === 'body_models') features.push(`${derivedBatchRuns().length}bodies`);
+      if (!batch) {
+        const parameters = readParameters([]);
+        const method = [value('reference') === 'body' ? 'bodygrid' : 'seqgrid', selectedMethod];
+        if (parameters.spacing_mm === 'auto') method.push('spauto');
+        else if (parameters.spacing_mm) method.push(`sp${parameters.spacing_mm.map((n) => formatNumber(n, 3)).join('x')}`);
+        else if (parameters.subdivisions) method.push(`sub${parameters.subdivisions.join('x')}`);
+        else if (parameters.samples_per_voxel) method.push(`n${parameters.samples_per_voxel}`);
+        features.push(method.join('-'));
+        if (value('seed')) features.push(`seed${value('seed')}`);
+        if (value('device') === 'gpu') features.push('gpu');
+      }
+      const prefix = batch ? `batch-${{ sampling: 'sampling', sequences: 'sequences', body_models: 'bodies' }[batchType]}__` : '';
+      if (batch) features.push(batchStamp);
+      return `results/${prefix + features.map(slug).join('__')}`.slice(0, 160);
+    }
+
+    // Every batch name ends with the time it was prepared, so a new download never points at an old results directory.
+    const timeStamp = () => new Date().toISOString().slice(5, 16).replace(/[-:]/g, '').replace('T', '-');
+    let batchStamp = timeStamp();
+
+    // The suggested output names follow the configuration: whenever the suggestion changes, the field takes it,
+    // even if it was typed. Typing is kept until the next parameter change.
+    let lastOutputSuggestion = null;
+    let lastBatchSuggestion = null;
+
+    function refreshOutputNames() {
+      const suggestion = encodedExperimentName(false);
+      if (suggestion !== lastOutputSuggestion || !value('output')) {
+        $('output').value = suggestion;
+        lastOutputSuggestion = suggestion;
+      }
+    }
+
+    // The batch name depends on the runs (and so on the finished base configuration).
+    function refreshBatchOutputName() {
+      const suggestion = encodedExperimentName(true);
+      if (suggestion !== lastBatchSuggestion || !value('batchOutputDir')) {
+        $('batchOutputDir').value = suggestion;
+        lastBatchSuggestion = suggestion;
+      }
+    }
+
+    function update() {
+      renderSequenceInspector();
+      renderPathStatus();
+      syncBodyLibrarySelection();
+      syncSequenceLibrarySelection();
+      refreshDefaultSpacing();
+      refreshOutputNames();
+      const errors = [];
+      const supportingFiles = {};
+      const built = buildConfiguration(errors, supportingFiles);
+      currentConfig = built.config;
+      currentFiles = supportingFiles;
+      const ready = errors.length === 0;
+      currentConfigReady = ready;
+      // Without an inspected sequence the matrix is unknown here and the CLI reads it from the file.
+      const deferredGeometry = !metadataForCliPath();
+      $('status').className = `info ${ready ? deferredGeometry ? 'warn' : 'ok' : 'err'}`;
+      $('status').textContent = ready
+        ? deferredGeometry
+          ? 'Command assembled without an inspected sequence; the CLI reads the matrix, oversampling, FOV and slice thickness from the sequence file itself.'
+          : 'Command assembled. CAMRIE CLI remains authoritative for configuration and scientific validation.'
+        : `Resolve: ${errors.join(' · ')}`;
+      $('command').textContent = ready
+        ? renderRunCommand(built, supportingFiles)
+        : 'Complete the required inputs to generate a runnable command.';
+      const configCommands = [];
+      configCommands.push(renderTokens(['conda', 'run', '--no-capture-output', '-n', 'koma', 'camrie', 'run', '--config', 'experiment.yaml']));
+      $('configCommand').textContent = ready ? withWorkingDirectory(configCommands) : 'Configuration incomplete.';
+      $('configText').textContent = ready ? JSON.stringify(currentConfig, null, 2) : '—';
+      $('copyCommand').disabled = !ready;
+      $('copyConfigCommand').disabled = !ready;
+      $('downloadConfig').disabled = !ready;
+      renderSupportingFiles(ready);
+      renderRawCommand();
+      refreshBatchOutputName();
+      renderBatchBase();
+      if (batchType !== 'sampling') renderBatchRuns();
+      renderBatchCommand();
+    }
+
+    function renderSupportingFiles(ready) {
+      const holder = $('supportingFiles');
+      holder.replaceChildren();
+      if (!ready) return;
+      const files = Object.entries(currentFiles);
+      if (!files.length) return;
+      holder.append(element('p', {
+        className: 'muted',
+        textContent: 'Save these generated JSON files into the terminal working directory before running the direct command:'
+      }));
+      for (const [name, content] of files) {
+        const button = element('button', { type: 'button', textContent: `Download ${name}` });
+        button.addEventListener('click', () => download(name, content));
+        holder.append(button, document.createTextNode(' '));
+      }
+    }
+
+    function download(name, content, mediaType = 'application/json') {
+      const blob = new Blob([content], { type: mediaType });
+      const url = URL.createObjectURL(blob);
+      const link = element('a', { href: url, download: name });
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function copyFrom(id) {
+      const text = $(id).textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const temporary = element('textarea', { value: text });
+        document.body.append(temporary);
+        temporary.select();
+        const copied = document.execCommand('copy');
+        temporary.remove();
+        if (!copied) {
+          $('status').className = 'info err';
+          $('status').textContent = 'Clipboard access failed. Select and copy the command text manually.';
+        }
+      }
+    }
+
+    mapFields($('mapInputs'), '', false);
+    mapFields($('libMapInputs'), 'lib_', true);
+    methodFields();
+    renderParameters();
+
+    function resetSequenceMetadata() {
+      metadata = null;
+      metadataOrigin = null;
+      inspectedSequence = null;
+      for (const id of [
+        'metricMatrix', 'metricRaw', 'metricNP', 'metricFov', 'metricThickness',
+        'metricResolution', 'metricRequested', 'metricInferred', 'metricAcquiredFov', 'metricEffective'
+      ]) $(id).textContent = 'Unknown';
+      for (const id of [
+        'sourceMatrix', 'sourceRaw', 'sourceNP', 'sourceFov', 'sourceThickness',
+        'sourceRequested', 'sourceInferred', 'sourceAcquiredFov'
+      ]) {
+        $(id).textContent = 'No sequence selected';
+      }
+      $('sourceEffective').textContent = 'Not established by file metadata';
+      $('oversamplingStatus').hidden = true;
+      $('oversamplingStatus').textContent = '';
+      updateResolutionDisplay();
+    }
+
+    function clearMismatchedBrowserMetadata() {
+      if (!['browser', 'server'].includes(metadataOrigin) || !selectedSequenceFile || !value('sequence')) return false;
+      const basename = value('sequence').split(/[\\/]/).pop();
+      if (basename.toLowerCase() === selectedSequenceFile.name.toLowerCase()) return false;
+      resetSequenceMetadata();
+      $('sequenceStatus').textContent =
+        `Browser file "${selectedSequenceFile.name}" differs from the terminal sequence path. Its metadata was cleared; select the matching file or import matching Python inspection output.`;
+      $('sequenceStatus').className = 'info warn';
+      return true;
+    }
+
+    function clearSequencePlot(message) {
+      sequencePlotRequest += 1;
+      if (sequencePlotObjectUrl) {
+        URL.revokeObjectURL(sequencePlotObjectUrl);
+        sequencePlotObjectUrl = null;
+      }
+      $('sequencePlot').hidden = true;
+      $('sequencePlot').removeAttribute('src');
+      $('sequencePlotStatus').textContent = message;
+      $('sequencePlotStatus').className = 'info';
+    }
+
+    async function showSequencePlot(name, source) {
+      const requestId = ++sequencePlotRequest;
+      $('sequencePlot').hidden = true;
+      $('sequencePlotStatus').textContent = `Plotting ${name}…`;
+      $('sequencePlotStatus').className = 'info';
+      try {
+        const query = new URLSearchParams({ name, source });
+        const response = await fetch(`/api/sequence-plot?${query}`);
+        if (requestId !== sequencePlotRequest) return;
+        if (!response.ok) {
+          const error = await response.json();
+          throw new Error(error.error || `HTTP ${response.status}`);
+        }
+        const image = await response.blob();
+        if (requestId !== sequencePlotRequest) return;
+        const objectUrl = URL.createObjectURL(image);
+        const oldObjectUrl = sequencePlotObjectUrl;
+        $('sequencePlot').onload = () => {
+          if (oldObjectUrl) URL.revokeObjectURL(oldObjectUrl);
+          sequencePlotObjectUrl = objectUrl;
+        };
+        $('sequencePlot').src = objectUrl;
+        $('sequencePlot').hidden = false;
+        $('sequencePlotStatus').textContent = `${name} · RF, gradients, and ADC`;
+        $('sequencePlotStatus').className = 'info ok';
+      } catch (error) {
+        if (requestId !== sequencePlotRequest) return;
+        clearSequencePlot(`Sequence plot unavailable: ${error.message}`);
+        $('sequencePlotStatus').className = 'info warn';
+      }
+    }
+
+    // ── Body-model library ────────────────────────────────────────────────────────────────────────
+    const serverAvailable = () => location.protocol === 'http:' || location.protocol === 'https:';
+
+    function describeBodyModel(entry) {
+      const grid = entry.grid;
+      const source = entry.origin === 'referenced' ? 'maps referenced in place'
+        : entry.origin === 'phantom' ? 'generated phantom'
+        : entry.origin === 'disk' ? 'maps in the chosen folder' : 'maps stored in the library';
+      return [
+        entry.description,
+        grid && `Grid ${grid.size.join(' × ')} voxels · spacing ${grid.spacing_mm.map((d) => formatNumber(d)).join(' × ')} mm · ` +
+          `FOV ${grid.fov_mm.map((d) => formatNumber(d, 1)).join(' × ')} mm`,
+        `Units: ${Object.entries(entry.units).map(([name, unit]) => `${name} ${unit}`).join(', ')}`,
+        entry.maps.delta_w ? 'Off-resonance map (delta_w) included' : 'No off-resonance map (delta_w)',
+        `Source: ${source}`,
+        ...entry.warnings
+      ].filter(Boolean).join(' · ');
+    }
+
+    async function loadBodyPreviewImage(entry, view) {
+      const request = ++view.request;
+      const status = $(view.status);
+      const image = $(view.image);
+      status.hidden = false;
+      status.className = 'info';
+      status.textContent = `Rendering preview of ${entry.name}…`;
+      image.hidden = true;
+      try {
+        const response = await fetch(`/api/body-model-preview?name=${encodeURIComponent(entry.name)}&v=${entry.version}`);
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.error || `HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        if (request !== view.request) return;
+        if (view.url) URL.revokeObjectURL(view.url);
+        view.url = URL.createObjectURL(blob);
+        image.src = view.url;
+        image.hidden = false;
+        status.hidden = true;
+      } catch (error) {
+        if (request !== view.request) return;
+        status.className = 'info warn';
+        status.textContent = `Preview unavailable: ${error.message}`;
+      }
+    }
+
+    function showBodyPreview(entry, view = bodyViews.run) {
+      $(view.box).hidden = false;
+      $(view.info).textContent = describeBodyModel(entry);
+      $(view.info).className = `info ${entry.warnings.length ? 'warn' : ''}`;
+      const key = `${entry.name}@${entry.version}`;
+      if (view.shown === key) return;
+      view.shown = key;
+      if (entry.origin === 'disk') {
+        view.request += 1;
+        $(view.image).hidden = true;
+        $(view.status).hidden = false;
+        $(view.status).className = 'info';
+        $(view.status).textContent = 'The image preview needs camrie-playground; the page opened from disk can only list the maps.';
+        return;
+      }
+      loadBodyPreviewImage(entry, view);
+    }
+
+    function hideBodyPreview(view = bodyViews.run) {
+      view.shown = null;
+      view.request += 1;
+      $(view.box).hidden = true;
+    }
+
+    // The library model whose maps are the ones in the form, or null when they are not a library model.
+    function currentBodyEntry() {
+      return [...bodyEntries.values()].find((entry) =>
+        maps.every((map) => value(`map_${map.name}`) === (entry.maps[map.name] || ''))) || null;
+    }
+
+    // The library model whose rho, T1 and T2 are in the form but whose off-resonance map (delta_w) is not used: the
+    // map exists, so off-resonance effects (the fat chemical shift, for example) would be missing from the result.
+    function bodyEntryWithoutOffResonance() {
+      if (value('map_delta_w')) return null;
+      return [...bodyEntries.values()].find((entry) => entry.maps.delta_w &&
+        ['rho', 't1', 't2'].every((name) => value(`map_${name}`) === entry.maps[name])) || null;
+    }
+
+    // Keeps the selector and preview in step with the map paths: loading a command or picking an entry that
+    // matches a library model selects it; maps outside the library clear the selection.
+    function syncBodyLibrarySelection() {
+      if (!bodyEntries.size) return;
+      const select = $('bodyLibrary');
+      const match = currentBodyEntry();
+      const withoutDw = match ? null : bodyEntryWithoutOffResonance();
+      if (match) {
+        select.value = match.name;
+        showBodyPreview(match);
+      } else if (withoutDw) {
+        select.value = withoutDw.name;
+        showBodyPreview(withoutDw);
+      } else {
+        select.value = '';
+        if (bodyViews.run.shown) hideBodyPreview();
+      }
+      $('bodyOutsideLibrary').hidden = Boolean(match) || Boolean(withoutDw) || !maps.some((map) => value(`map_${map.name}`));
+      $('bodyNoDwNotice').hidden = !withoutDw;
+      if (withoutDw) $('bodyNoDwName').textContent = withoutDw.name;
+    }
+
+    function selectBodyModel() {
+      const entry = bodyEntries.get(value('bodyLibrary'));
+      if (!entry) {
+        hideBodyPreview();
+        update();
+        return;
+      }
+      for (const map of maps) {
+        $(`map_${map.name}`).value = entry.maps[map.name] || '';
+        $(`unit_${map.name}`).value = entry.units[map.name] || defaultUnits[map.name];
+      }
+      spacingEdited = false;
+      showBodyPreview(entry);
+      update();
+    }
+
+    // The Library page: previews a model without touching the run form.
+    function showLibraryBody() {
+      const entry = bodyEntries.get(value('libBodySelect'));
+      if (entry) showBodyPreview(entry, bodyViews.library);
+      else hideBodyPreview(bodyViews.library);
+    }
+
+    const bodyFolderSources = {
+      default: 'the default, next to this page',
+      option: 'set when camrie-playground was started',
+      environment: 'set by the CAMRIE_BODY_MODEL_DIR environment variable',
+      setting: 'chosen earlier on this page'
+    };
+    const bodyAliases = { rho: 'rho', t1: 't1', t2: 't2', delta_w: 'delta_w', dw: 'delta_w' };
+    let diskModels = new Map();
+    let diskRootName = '';
+    let bodyFolderSource = 'default';
+
+    const pathSeparator = (path) => (/^[A-Za-z]:|\\/.test(path) ? '\\' : '/');
+    const joinPath = (base, ...parts) => {
+      const separator = pathSeparator(base);
+      return [base.replace(/[\\/]+$/, ''), ...parts].join(separator);
+    };
+
+    // The toolbox folder is the folder this page was opened from. A file: URL carries it for Windows drives
+    // (/C:/...), network shares (file://host/...) and POSIX paths alike.
+    function guessToolboxFolder() {
+      if (location.protocol !== 'file:') return '';
+      let path;
+      try { path = decodeURIComponent(location.pathname); } catch (error) { return ''; }
+      if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1).replace(/\//g, '\\');
+      else if (location.host && location.host !== 'localhost') path = `\\\\${location.host}${path.replace(/\//g, '\\')}`;
+      const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+      return cut > 0 ? path.slice(0, cut) : '';
+    }
+
+    function fillBodySelect(entries, emptyText, selectName) {
+      bodyEntries = new Map(entries.map((entry) => [entry.name, entry]));
+      const previous = value('libBodySelect');
+      for (const id of ['bodyLibrary', 'libBodySelect']) {
+        const select = $(id);
+        select.replaceChildren(element('option', {
+          value: '', textContent: entries.length ? 'Select a body model from the library…' : emptyText
+        }));
+        for (const entry of entries) select.append(element('option', { value: entry.name, textContent: entry.name }));
+      }
+      const keep = selectName || previous;
+      $('libBodySelect').value = bodyEntries.has(keep) ? keep : '';
+      bodyViews.library.shown = null;
+      showLibraryBody();
+      syncBodyLibrarySelection();
+      renderBatchAddSelects();
+    }
+
+    function showNotices(text) {
+      for (const id of ['bodyLibraryNotice', 'libBodyNotice']) {
+        $(id).hidden = !text;
+        $(id).textContent = text || '';
+      }
+    }
+
+    function showSkipped(skipped, where) {
+      showNotices(skipped.length
+        ? `Not listed from ${where}: ${skipped.map((item) => `${item.name} (${item.reason})`).join('; ')}` : '');
+    }
+
+    function showFolderInfo(payload) {
+      bodyFolderSource = payload.source;
+      $('bodyFolderPath').value = payload.directory;
+      $('bodyFolderSummary').textContent = `Library folder: ${payload.directory}`;
+      $('bodyFolderInfo').textContent = `Body models are listed from this folder (${bodyFolderSources[payload.source] || payload.source}). ` +
+        'It can be any folder on the machine that runs camrie-playground; the choice is remembered.';
+      $('bodyFolderReset').disabled = payload.source === 'default';
+    }
+
+    async function loadBodyLibrary(selectName = null) {
+      showNotices('');
+      if (!serverAvailable()) return setUpDiskLibrary();
+      try {
+        const response = await fetch('/api/body-models');
+        const payload = await response.json();
+        if (!response.ok) {
+          if (payload.directory) showFolderInfo(payload);
+          throw new Error(payload.error || `HTTP ${response.status}`);
+        }
+        showFolderInfo(payload);
+        fillBodySelect(payload.body_models, `No body models in ${payload.directory}; add some on the Library page`, selectName);
+        showSkipped(payload.skipped, payload.directory);
+      } catch (error) {
+        for (const id of ['bodyLibrary', 'libBodySelect']) {
+          $(id).replaceChildren(element('option', { value: '', textContent: 'Body model library unavailable' }));
+        }
+        showNotices(`Body model list unavailable: ${error.message}`);
+      }
+    }
+
+    async function useBodyFolder(path) {
+      $('bodyFolderUse').disabled = $('bodyFolderReset').disabled = true;
+      setLibraryStatus('bodyFolderStatus', 'Changing the library folder…', '');
+      try {
+        const response = await fetch('/api/body-model-directory', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path })
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+        await loadBodyLibrary();
+        setLibraryStatus('bodyFolderStatus', `Using ${payload.directory}` + (payload.saved ? '' : ' (this choice could not be remembered)'),
+          payload.saved ? 'ok' : 'warn');
+      } catch (error) {
+        setLibraryStatus('bodyFolderStatus', error.message, 'err');
+      } finally {
+        $('bodyFolderUse').disabled = false;
+        $('bodyFolderReset').disabled = bodyFolderSource === 'default';
+      }
+    }
+
+    // ── Opened from disk: the page cannot list a folder by itself, so the user chooses it ──────────────
+    function setUpDiskLibrary() {
+      // The Library page needs the server, so a page opened from disk shows the folder chooser with the selector.
+      $('diskFolderSlot').append($('bodyFolderBox'));
+      const box = $('bodyFolderBox');
+      box.open = true;
+      $('bodyFolderChoose').hidden = false;
+      $('bodyFolderUse').hidden = true;
+      $('bodyFolderReset').hidden = true;
+      for (const id of ['bodyAddButton', 'bodyZipButton', 'phantomLibraryButton', 'phantomPreviewButton', 'sequenceAddButton']) {
+        $(id).disabled = true;
+        $(id).title = 'Needs camrie-playground (a page opened from disk cannot save files)';
+      }
+      const guess = guessToolboxFolder();
+      if (!value('bodyFolderPath') && guess) $('bodyFolderPath').value = joinPath(guess, 'playground_bodymodels');
+      $('bodyFolderSummary').textContent = 'Library folder (choose it to list the body models)';
+      $('bodyFolderInfo').textContent = 'This page was opened from disk, so it cannot read a folder on its own. ' +
+        'The folder below is a guess from where the page is; correct it if needed, then choose that folder to list its body models. ' +
+        'Previews, adding and creating models need camrie-playground.';
+      if (!diskModels.size) {
+        $('bodyLibrary').replaceChildren(element('option', { value: '', textContent: 'Choose the library folder to list body models…' }));
+      }
+    }
+
+    async function readPickedFolder(files) {
+      const grouped = new Map();
+      for (const file of files) {
+        const parts = (file.webkitRelativePath || '').split('/');
+        if (parts.length !== 3 || parts.some((part) => part.startsWith('.'))) continue;
+        diskRootName = parts[0];
+        if (!grouped.has(parts[1])) grouped.set(parts[1], []);
+        grouped.get(parts[1]).push({ file, name: parts[2] });
+      }
+      if (!grouped.size) {
+        setLibraryStatus('bodyFolderStatus', 'No sub-folders found. Choose the library folder that contains one sub-folder per body model.', 'warn');
+        return;
+      }
+      diskModels = new Map();
+      for (const [model, items] of [...grouped].sort((a, b) => a[0].localeCompare(b[0], undefined, { sensitivity: 'base' }))) {
+        const record = { files: {}, units: {}, description: '', manifestMaps: false };
+        for (const { file, name } of items) {
+          const match = /^(.+?)\.nii(\.gz)?$/i.exec(name);
+          const map = match && bodyAliases[match[1].toLowerCase()];
+          if (map && !record.files[map]) record.files[map] = name;
+          const lower = name.toLowerCase();
+          if (lower === 'body_model.json' || lower === 'phantom_config.json') {
+            try {
+              const data = JSON.parse(await file.text());
+              if (data && typeof data.units === 'object' && data.units) record.units = { ...data.units, ...record.units };
+              if (lower === 'body_model.json') {
+                if (typeof data.description === 'string') record.description = data.description;
+                if (data.maps) record.manifestMaps = true;
+              }
+            } catch (error) { /* an unreadable manifest only loses its units */ }
+          }
+        }
+        diskModels.set(model, record);
+      }
+      // The browser never reveals the picked folder's location: when its name differs from the typed path, assume it
+      // is a sibling of the guessed folder, and let the user correct the field.
+      const typed = value('bodyFolderPath').replace(/[\\/]+$/, '');
+      const cut = Math.max(typed.lastIndexOf('/'), typed.lastIndexOf('\\'));
+      if (typed && typed.slice(cut + 1) !== diskRootName) {
+        $('bodyFolderPath').value = cut >= 0 ? `${typed.slice(0, cut + 1)}${diskRootName}` : diskRootName;
+      }
+      rebuildDiskEntries();
+    }
+
+    function rebuildDiskEntries(selectName = null) {
+      if (!diskModels.size) return;
+      const base = value('bodyFolderPath').replace(/[\\/]+$/, '');
+      const entries = [];
+      const skipped = [];
+      for (const [model, record] of diskModels) {
+        const missing = ['rho', 't1', 't2'].filter((map) => !record.files[map]);
+        if (missing.length) {
+          skipped.push({ name: model, reason: record.manifestMaps
+            ? `maps referenced elsewhere need camrie-playground to resolve them (missing ${missing.join(', ')} here)`
+            : `missing ${missing.join(', ')}` });
+          continue;
+        }
+        const present = Object.keys(record.files);
+        entries.push({
+          name: model,
+          version: 'disk',
+          origin: 'disk',
+          description: record.description,
+          warnings: [],
+          maps: Object.fromEntries(present.map((map) => [map, joinPath(base, model, record.files[map])])),
+          units: Object.fromEntries(present.map((map) => [map, record.units[map] || defaultUnits[map]]))
+        });
+      }
+      fillBodySelect(entries, 'No body models found in the chosen folder', selectName || value('libBodySelect'));
+      showSkipped(skipped, diskRootName);
+      setLibraryStatus('bodyFolderStatus',
+        `Listed ${entries.length} body model${entries.length === 1 ? '' : 's'}. The paths are built from "${base}". ` +
+        'Check that this is where the folder really is; if not, correct the Folder field.', 'ok');
+    }
+
+    function setLibraryStatus(id, text, kind) {
+      const box = $(id);
+      box.hidden = false;
+      box.className = `info ${kind}`;
+      box.textContent = text;
+    }
+
+    async function submitToLibrary(buttonId, statusId, send) {
+      const button = $(buttonId);
+      button.disabled = true;
+      setLibraryStatus(statusId, 'Saving to the library…', '');
+      try {
+        const response = await send();
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+        setLibraryStatus(statusId, `Added "${payload.name}" to the library. Select it on the Single run or Batch experiments page.`, 'ok');
+        await loadBodyLibrary(payload.name);
+      } catch (error) {
+        setLibraryStatus(statusId, error.message, 'err');
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    function addMapsToLibrary() {
+      const name = value('bodyAddName');
+      const missing = ['rho', 't1', 't2'].filter((map) => !value(`lib_map_${map}`));
+      if (!name) return setLibraryStatus('bodyAddStatus', 'Enter a name for the body model.', 'warn');
+      if (missing.length) {
+        return setLibraryStatus('bodyAddStatus', `Enter or choose the ${missing.join(', ')} map first.`, 'warn');
+      }
+      const form = new FormData();
+      form.append('name', name);
+      form.append('copy', checked('bodyAddCopy') ? 'true' : 'false');
+      const units = {};
+      for (const map of maps) {
+        const path = value(`lib_map_${map.name}`);
+        if (!path) continue;
+        const files = $(`lib_file_${map.name}`).files;
+        // A picked file is uploaded unless the path was edited since; any other path is read by the server.
+        if (files.length && files[0].name === path) form.append(`file_${map.name}`, files[0], files[0].name);
+        else form.append(`path_${map.name}`, path);
+        units[map.name] = value(`lib_unit_${map.name}`);
+      }
+      form.append('units', JSON.stringify(units));
+      return submitToLibrary('bodyAddButton', 'bodyAddStatus', () => fetch('/api/body-models', { method: 'POST', body: form }));
+    }
+
+    function phantomParameters(errors) {
+      const phantomType = value('phantomType');
+      const parameters = {
+        phantom_type: phantomType,
+        size: vector('phantomSize', 3, errors, { label: 'Phantom size NX NY NZ', min: 8, integer: true }),
+        spacing_mm: vector('phantomSpacing', 3, errors, { label: 'Phantom spacing DX DY DZ', min: 0 })
+      };
+      if (phantomType === 'two_layer') {
+        for (const [key, id] of [
+          ['inner_radius_mm', 'innerRadius'], ['outer_radius_mm', 'outerRadius'],
+          ['rho_inner_percent', 'rhoInner'], ['rho_outer_percent', 'rhoOuter'],
+          ['t1_inner_ms', 't1Inner'], ['t1_outer_ms', 't1Outer'],
+          ['t2_inner_ms', 't2Inner'], ['t2_outer_ms', 't2Outer']
+        ]) {
+          parameters[key] = Number(value(id));
+          if (!value(id) || !Number.isFinite(parameters[key])) errors.push(`${key}: enter a number`);
+        }
+      }
+      return parameters;
+    }
+
+    async function addBodyZip() {
+      const files = $('bodyZipFile').files;
+      if (!files.length) return setLibraryStatus('bodyZipStatus', 'Choose a ZIP file first.', 'warn');
+      const form = new FormData();
+      form.append('file', files[0], files[0].name);
+      if (value('bodyZipName')) form.append('name', value('bodyZipName'));
+      const result = await submitToLibrary('bodyZipButton', 'bodyZipStatus', () => fetch('/api/body-models/zip', { method: 'POST', body: form }));
+      if ($('bodyZipStatus').className.includes('ok')) {
+        $('bodyZipFile').value = '';
+        $('bodyZipName').value = '';
+      }
+      return result;
+    }
+
+    function createPhantomInLibrary() {
+      const errors = [];
+      const name = value('phantomLibraryName');
+      const parameters = phantomParameters(errors);
+      if (errors.length) return setLibraryStatus('phantomLibraryStatus', errors.join(' · '), 'warn');
+      return submitToLibrary('phantomLibraryButton', 'phantomLibraryStatus', () => fetch('/api/body-models/phantom', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(name ? { name, ...parameters } : parameters)
+      }));
+    }
+
+    async function previewPhantom() {
+      const errors = [];
+      const parameters = phantomParameters(errors);
+      if (errors.length) return setLibraryStatus('phantomLibraryStatus', errors.join(' · '), 'warn');
+      const button = $('phantomPreviewButton');
+      button.disabled = true;
+      setLibraryStatus('phantomLibraryStatus', 'Generating the preview…', '');
+      try {
+        const response = await fetch('/api/body-models/phantom-preview', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(parameters)
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.error || `HTTP ${response.status}`);
+        }
+        const blob = await response.blob();
+        if (phantomPreviewObjectUrl) URL.revokeObjectURL(phantomPreviewObjectUrl);
+        phantomPreviewObjectUrl = URL.createObjectURL(blob);
+        $('phantomPreview').src = phantomPreviewObjectUrl;
+        $('phantomPreview').hidden = false;
+        $('phantomPreviewBox').hidden = false;
+        setLibraryStatus('phantomLibraryStatus', 'Preview only: nothing was saved. Use "Create in library" to keep this phantom.', 'ok');
+      } catch (error) {
+        setLibraryStatus('phantomLibraryStatus', error.message, 'err');
+      } finally {
+        button.disabled = !serverAvailable();
+      }
+    }
+
+    async function loadSequenceLibrary(selectName = null) {
+      const select = $('sequenceLibrary');
+      const librarySelect = $('libSequenceSelect');
+      const previousPath = value('sequenceLibrary');
+      const previousName = value('libSequenceSelect');
+      try {
+        const response = await fetch('/api/sequences');
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+        select.replaceChildren(element('option', { value: '', textContent: 'Select a sequence from the library…' }));
+        librarySelect.replaceChildren(element('option', { value: '', textContent: 'Select a sequence…' }));
+        for (const sequence of payload.sequences) {
+          select.append(element('option', { value: sequence.path, textContent: sequence.name }));
+          librarySelect.append(element('option', { value: sequence.name, textContent: sequence.name }));
+        }
+        if (!payload.sequences.length) {
+          select.options[0].textContent = 'No sequences in the library; add some on the Library page';
+          librarySelect.options[0].textContent = 'No sequences in the library yet';
+        }
+        select.value = [...select.options].some((option) => option.value === previousPath) ? previousPath : '';
+        const keep = selectName || previousName;
+        librarySelect.value = payload.sequences.some((sequence) => sequence.name === keep) ? keep : '';
+        showLibrarySequence();
+        renderBatchAddSelects();
+      } catch (error) {
+        select.replaceChildren(element('option', { value: '', textContent: 'Sequence library unavailable' }));
+        librarySelect.replaceChildren(element('option', { value: '', textContent: 'Sequence library unavailable' }));
+        $('sequencePlotStatus').textContent = `Sequence list unavailable: ${error.message}`;
+        $('sequencePlotStatus').className = 'info warn';
+      }
+    }
+
+    // The Library page: plot the chosen library sequence without touching the run form.
+    let librarySequenceRequest = 0;
+    async function showLibrarySequence() {
+      const name = value('libSequenceSelect');
+      const request = ++librarySequenceRequest;
+      const status = $('libSequencePlotStatus');
+      const image = $('libSequencePlot');
+      image.hidden = true;
+      status.className = 'info';
+      if (!name) {
+        status.textContent = 'Choose a sequence to plot its RF, gradient and ADC events.';
+        return;
+      }
+      status.textContent = `Plotting ${name}…`;
+      try {
+        const response = await fetch(`/api/sequence-plot?${new URLSearchParams({ name, source: 'library' })}`);
+        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+        const blob = await response.blob();
+        if (request !== librarySequenceRequest) return;
+        if (librarySequenceUrl) URL.revokeObjectURL(librarySequenceUrl);
+        librarySequenceUrl = URL.createObjectURL(blob);
+        image.src = librarySequenceUrl;
+        image.hidden = false;
+        status.textContent = `${name} · RF, gradients, and ADC`;
+        status.className = 'info ok';
+      } catch (error) {
+        if (request !== librarySequenceRequest) return;
+        status.textContent = `Plot unavailable: ${error.message}`;
+        status.className = 'info warn';
+      }
+    }
+    let librarySequenceUrl = null;
+
+    async function addSequenceToLibrary() {
+      const files = $('sequenceAddFile').files;
+      if (!files.length) return setLibraryStatus('sequenceAddStatus', 'Choose a Pulseq .seq file first.', 'warn');
+      const form = new FormData();
+      form.append('file', files[0], files[0].name);
+      if (value('sequenceAddName')) form.append('name', value('sequenceAddName'));
+      const button = $('sequenceAddButton');
+      button.disabled = true;
+      setLibraryStatus('sequenceAddStatus', 'Saving to the library…', '');
+      try {
+        const response = await fetch('/api/sequences', { method: 'POST', body: form });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+        setLibraryStatus('sequenceAddStatus', `Added "${payload.name}" to the library. Select it on the Single run or Batch experiments page.`, 'ok');
+        $('sequenceAddFile').value = '';
+        $('sequenceAddName').value = '';
+        await loadSequenceLibrary(payload.name);
+      } catch (error) {
+        setLibraryStatus('sequenceAddStatus', error.message, 'err');
+      } finally {
+        button.disabled = !serverAvailable();
+      }
+    }
+
+    async function selectRepositorySequence() {
+      const path = value('sequenceLibrary');
+      if (!path) return;
+      const name = path.split(/[\\/]/).pop();
+      $('sequenceFile').value = '';
+      selectedSequenceFile = null;
+      resetSequenceMetadata();
+      sequenceIsBundled = false;
+      $('bundledSequence').value = '';
+      $('sequence').value = path;
+      spacingEdited = false;
+      update();
+      clearSequencePlot(`Loading ${name}…`);
+      await Promise.all([inspectPathWithServer(), showSequencePlot(name, 'library')]);
+    }
+
+    // When served by `camrie-playground`, the installed Python reader resolves the file (including
+    // physical k-space inference); opened directly from disk, the browser-only parse stays in effect.
+    async function inspectWithServer(file, currentFile) {
+      if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+      const form = new FormData();
+      form.append('file', file, file.name);
+      try {
+        const response = await fetch('/api/inspect', { method: 'POST', body: form });
+        const payload = await response.json();
+        if ($('sequenceFile').files[0] !== currentFile) return;
+        if (!response.ok) {
+          $('sequenceStatus').textContent += ` Python reader: ${payload.error}`;
+          if (file.name.toLowerCase().endsWith('.seq')) await showSequencePlot(file.name, 'upload');
+          else clearSequencePlot('Plots are available for Pulseq .seq files.');
+          return;
+        }
+        applyMetadata(payload, 'server');
+        if (payload.saved_path) {
+          sequenceIsBundled = false;
+          $('sequence').value = payload.saved_path;
+        }
+        if (clearMismatchedBrowserMetadata()) update();
+        update();
+        if (file.name.toLowerCase().endsWith('.seq')) await showSequencePlot(file.name, 'upload');
+        else clearSequencePlot('Plots are available for Pulseq .seq files.');
+      } catch (error) {
+        // No camrie-playground server behind this page; keep the browser-parsed metadata.
+      }
+    }
+
+    async function inspectSelectedSequence(file) {
+      const currentFile = file;
+      resetSequenceMetadata();
+      $('sequenceStatus').textContent = `Reading ${file.name}…`;
+      $('sequenceStatus').className = 'info';
+      update();
+      try {
+        const text = typeof file.text === 'function'
+          ? await file.text()
+          : await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('Could not read the selected file.'));
+            reader.readAsText(file);
+          });
+        if ($('sequenceFile').files[0] !== currentFile) return;
+        const extension = file.name.toLowerCase().split('.').pop();
+        const report = extension === 'seq'
+          ? parsePulseqText(text)
+          : extension === 'mtrk'
+            ? parseMtrkText(text)
+            : (() => { throw new Error('Choose a .seq or .mtrk sequence file.'); })();
+        applyMetadata(report, 'browser');
+        if (clearMismatchedBrowserMetadata()) update();
+        await inspectWithServer(file, currentFile);
+      } catch (error) {
+        if ($('sequenceFile').files[0] !== currentFile) return;
+        resetSequenceMetadata();
+        $('sequenceStatus').textContent =
+          `Browser inspection could not resolve this file: ${error.message} Use the Python inspection command if needed; the CLI may still resolve sequence metadata itself.`;
+        $('sequenceStatus').className = 'info warn';
+        update();
+      }
+    }
+
+    let busyCount = 0;
+    const setBusy = (on) => {
+      busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+      $('busySpinner').hidden = busyCount === 0;
+    };
+
+    $('sequenceFile').addEventListener('change', () => {
+      const file = $('sequenceFile').files[0];
+      if (file) {
+        $('sequenceLibrary').value = '';
+        selectedSequenceFile = file;
+        clearSequencePlot('Reading sequence; the Pulseq plot will appear after server inspection.');
+        setBusy(true);
+        inspectSelectedSequence(file).finally(() => setBusy(false));
+      } else {
+        selectedSequenceFile = null;
+        resetSequenceMetadata();
+        clearSequencePlot('Choose a repository or uploaded .seq file to display its Pulseq plot.');
+        $('sequenceStatus').textContent = 'No sequence selected. The CLI will read the terminal-visible sequence path.';
+        $('sequenceStatus').className = 'info';
+        update();
+      }
+    });
+    $('sequence').addEventListener('input', () => {
+      $('sequenceLibrary').value = '';
+      sequenceIsBundled = false;
+      $('bundledSequence').value = '';
+      clearSequencePlot('Choose a repository or uploaded .seq file to display its Pulseq plot.');
+      if (metadataOrigin === 'python' && inspectedSequence !== sequencePathForCli()) {
+        resetSequenceMetadata();
+        $('sequenceStatus').textContent = 'Sequence path changed; imported metadata was cleared. Select the matching file or import fresh Python inspection output.';
+        $('sequenceStatus').className = 'info warn';
+      } else if (clearMismatchedBrowserMetadata()) {
+        update();
+      }
+      update();
+    });
+    $('bundledSequence').addEventListener('change', () => {
+      const path = value('bundledSequence');
+      const wasBundled = sequenceIsBundled;
+      sequenceIsBundled = Boolean(path);
+      if (path) $('sequence').value = path;
+      else if (wasBundled) $('sequence').value = '';
+      if (metadataOrigin === 'python' && inspectedSequence !== sequencePathForCli()) {
+        resetSequenceMetadata();
+        $('sequenceStatus').textContent = 'Sequence path changed; imported metadata was cleared. Select the matching file or import fresh Python inspection output.';
+        $('sequenceStatus').className = 'info warn';
+      } else if (clearMismatchedBrowserMetadata()) {
+        update();
+      }
+      update();
+    });
+    async function inspectPathWithServer() {
+      if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+      const path = sequencePathForCli();
+      if (!path || !/\.(seq|mtrk)$/i.test(path)) return;
+      setBusy(true);
+      try {
+        const response = await fetch('/api/inspect-path', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path })
+        });
+        const payload = await response.json();
+        if (path !== sequencePathForCli()) return;
+        if (!response.ok) {
+          $('sequenceStatus').textContent = `Python reader: ${payload.error}`;
+          $('sequenceStatus').className = 'info warn';
+          return;
+        }
+        applyMetadata(payload, 'python');
+      } catch (error) {
+        // No server behind this page.
+      } finally {
+        setBusy(false);
+      }
+    }
+    $('sequence').addEventListener('change', inspectPathWithServer);
+    $('sequenceLibrary').addEventListener('change', selectRepositorySequence);
+    $('bodyLibrary').addEventListener('change', selectBodyModel);
+    $('bodyUseDw').addEventListener('click', () => {
+      const entry = bodyEntryWithoutOffResonance();
+      if (!entry) return;
+      $('map_delta_w').value = entry.maps.delta_w;
+      $('unit_delta_w').value = entry.units.delta_w || defaultUnits.delta_w;
+      update();
+    });
+    $('libBodySelect').addEventListener('change', showLibraryBody);
+    $('libSequenceSelect').addEventListener('change', showLibrarySequence);
+    $('sequenceAddButton').addEventListener('click', addSequenceToLibrary);
+    $('bodyAddButton').addEventListener('click', addMapsToLibrary);
+    $('bodyZipButton').addEventListener('click', addBodyZip);
+    $('phantomLibraryButton').addEventListener('click', createPhantomInLibrary);
+    $('phantomPreviewButton').addEventListener('click', previewPhantom);
+    $('bodyFolderUse').addEventListener('click', () => useBodyFolder(value('bodyFolderPath')));
+    $('bodyFolderReset').addEventListener('click', () => useBodyFolder(null));
+    $('bodyFolderChoose').addEventListener('click', () => $('bodyFolderPicker').click());
+    $('bodyFolderPicker').addEventListener('change', (event) => {
+      readPickedFolder([...event.target.files]);
+    });
+    $('bodyFolderPath').addEventListener('change', () => { if (!serverAvailable()) rebuildDiskEntries(); });
+    $('runSamplingDiagnostics').addEventListener('click', async () => {
+      const status = $('samplingStatus');
+      const box = $('samplingResult');
+      box.textContent = '';
+      status.hidden = false;
+      status.className = 'info';
+      if (location.protocol !== 'http:' && location.protocol !== 'https:') {
+        status.textContent = 'Open the configurator through camrie-playground to compute diagnostics.';
+        return;
+      }
+      if (!currentConfig) { status.textContent = 'The configuration is not complete yet.'; status.className = 'info warn'; return; }
+      status.textContent = 'Generating isochromats (no simulation)...';
+      try {
+        const response = await fetch('/api/sampling-diagnostics', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentConfig)
+        });
+        const payload = await response.json();
+        if (!response.ok) { status.textContent = payload.error; status.className = 'info err'; return; }
+        status.hidden = true;
+        const notes = [];
+        if (Array.isArray(payload.spacing_auto) ? payload.spacing_auto.length : payload.spacing_auto) {
+          notes.push(`<div class="info ok">Automatic spacing: ${JSON.stringify(payload.spacing_auto)}</div>`);
+        }
+        for (const warning of payload.spacing_warnings || []) {
+          notes.push(`<div class="info warn">${String(warning).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}</div>`);
+        }
+        const fmt = (v) => (typeof v === 'number' ? Number(v.toPrecision(5)) : (Array.isArray(v) ? v.map(fmt).join(' x ') : v));
+        const rows = payload.slices.map((s, i) => {
+          const tp = s.through_plane || {};
+          return `<tr><td>${i}</td><td>${fmt(s.reference_voxel_mm)}</td><td>${s.candidate_isochromats}</td><td>${s.retained_isochromats}</td>` +
+            `<td>${fmt(s.retained_density_per_mm3)}</td><td>${fmt(s.isochromats_per_reference_voxel)}</td>` +
+            `<td>${fmt(s.total_integration_weight_mm3)}</td><td>${s.boundary_weight_error_fraction === null ? 'n/a (body grid smaller than domain)' : fmt(100 * s.boundary_weight_error_fraction) + '%'}</td>` +
+            `<td>${fmt(s.integrated_initial_magnetization)}</td><td>${tp.distinct_positions}</td>` +
+            `<td>${fmt(s.estimated_memory_bytes / 1048576)} MiB</td></tr>`;
+        }).join('');
+        box.innerHTML = notes.join('') + '<table><thead><tr><th>Slice</th><th>Reference voxel (mm)</th><th>Candidates</th><th>Retained</th>' +
+          '<th>Density /mm³</th><th>Per ref. voxel</th><th>Total weight (mm³)</th><th>Candidate weight error</th>' +
+          '<th>Σ ρ·w</th><th>Distinct z positions</th><th>Memory</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+          '<p class="muted">Candidate weight error shows body-reference points discarded outside the domain without weight correction; ' +
+          'few distinct z positions indicate coarse through-plane sampling. Diagnostics are written to sampling_report.json on every run.</p>';
+      } catch (error) {
+        status.textContent = 'No configurator server is reachable.';
+        status.className = 'info err';
+      }
+    });
+    $('addBatchRun').addEventListener('click', () => {
+      if (!currentConfigReady) {
+        $('batchCommandStatus').className = 'info warn';
+        $('batchCommandStatus').textContent = 'Complete and validate the shared run configuration before adding a variant.';
+        return;
+      }
+      const method = currentConfig.isochromats.methods[0];
+      const count = batchRuns.filter((run) => run.isochromats.methods[0] === method).length + 1;
+      batchRuns.push({
+        name: `${method}-${count}`,
+        isochromats: JSON.parse(JSON.stringify(currentConfig.isochromats))
+      });
+      renderBatchRuns();
+      renderBatchCommand();
+    });
+    $('clearBatchRuns').addEventListener('click', () => {
+      batchRuns.splice(0, batchRuns.length);
+      renderBatchRuns();
+      renderBatchCommand();
+    });
+    $('batchType').addEventListener('change', () => setBatchType(value('batchType')));
+    $('batchIncludeBase').addEventListener('change', update);
+    $('batchSequenceAddButton').addEventListener('click', () => {
+      if (addBatchVariant('sequences', value('batchSequenceAdd'))) update();
+    });
+    $('batchBodyAddButton').addEventListener('click', () => {
+      if (addBatchVariant('body_models', value('batchBodyAdd'))) update();
+    });
+    $('batchSequencesAll').addEventListener('click', () => {
+      for (const option of $('sequenceLibrary').options) if (option.value) addBatchVariant('sequences', option.value);
+      $('batchAddStatus').hidden = true;
+      update();
+    });
+    $('batchBodiesAll').addEventListener('click', () => {
+      for (const name of bodyEntries.keys()) addBatchVariant('body_models', name);
+      $('batchAddStatus').hidden = true;
+      update();
+    });
+    $('batchSequencesClear').addEventListener('click', () => { batchVariants.sequences.length = 0; update(); });
+    $('batchBodiesClear').addEventListener('click', () => { batchVariants.body_models.length = 0; update(); });
+    $('experimentResultsFile').addEventListener('change', async () => {
+      const status = $('experimentReportStatus');
+      const results = $('experimentReportResults');
+      const summary = $('experimentReportSummary');
+      const file = $('experimentResultsFile').files[0];
+      results.replaceChildren();
+      summary.textContent = '';
+      status.hidden = false;
+      status.className = 'info';
+      if (!file) {
+        status.hidden = true;
+        return;
+      }
+      try {
+        const text = typeof file.text === 'function'
+          ? await file.text()
+          : await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error || new Error('Could not read the results JSON.'));
+            reader.readAsText(file);
+          });
+        renderExperimentReport(JSON.parse(text));
+        status.className = 'info ok';
+        status.textContent = `Loaded ${file.name}. Select the updated JSON again to refresh a running batch.`;
+      } catch (error) {
+        status.className = 'info err';
+        status.textContent = `Could not load experiment results: ${error.message}`;
+      }
+    });
+    $('bundledSequence').addEventListener('change', inspectPathWithServer);
+    $('importMetadata').addEventListener('click', () => {
+      try {
+        applyMetadata(JSON.parse(value('metadataJson')), 'python');
+      } catch (error) {
+        $('sequenceStatus').textContent = `Metadata not imported: ${error.message}`;
+        $('sequenceStatus').className = 'info err';
+      }
+    });
+    $('plane').addEventListener('change', () => {
+      if (value('plane') !== 'custom') $('normal').value = value('plane');
+      update();
+    });
+    $('normal').addEventListener('input', () => {
+      $('plane').value = ['0 0 1', '1 0 0', '0 1 0'].includes(value('normal')) ? value('normal') : 'custom';
+    });
+    $('prescriptionMode').addEventListener('change', () => {
+      const mode = value('prescriptionMode');
+      $('normalFields').hidden = mode !== 'normal';
+      $('rotationFields').hidden = mode !== 'rotation';
+      $('affineFields').hidden = mode !== 'affine';
+      $('affinePreview').hidden = mode !== 'affine';
+      update();
+    });
+    $('reference').addEventListener('change', () => {
+      spacingEdited = false;
+      update();
+    });
+    $('shell').addEventListener('change', update);
+    for (const input of document.querySelectorAll('input, select, textarea')) {
+      if (input.closest('#libraryPage')) continue;   // the Library page does not change the run configuration
+      if (['sequenceFile', 'sequence', 'sequenceLibrary', 'bundledSequence', 'inputBaseDirectory', 'reference', 'shell',
+        'importMetadata', 'experimentResultsFile', 'plane', 'prescriptionMode',
+        'bodyLibrary', 'bodyAddName', 'bodyAddCopy', 'phantomLibraryName', 'bodyFolderPath', 'bodyFolderPicker'].includes(input.id)) continue;
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
+    }
+    $('inputBaseDirectory').addEventListener('input', () => {
+      if (metadataOrigin === 'python' && inspectedSequence !== sequencePathForCli()) {
+        resetSequenceMetadata();
+        $('sequenceStatus').textContent = 'External input base changed; imported metadata was cleared. Import fresh inspection output for the resolved CLI path.';
+        $('sequenceStatus').className = 'info warn';
+      }
+      update();
+    });
+    $('inputBaseDirectory').addEventListener('change', () => {
+      if (metadataOrigin === 'python' && inspectedSequence !== sequencePathForCli()) {
+        resetSequenceMetadata();
+        $('sequenceStatus').textContent = 'External input base changed; imported metadata was cleared. Import fresh inspection output for the resolved CLI path.';
+        $('sequenceStatus').className = 'info warn';
+      }
+      update();
+    });
+    document.querySelectorAll('[data-copy]').forEach((button) =>
+      button.addEventListener('click', () => copyFrom(button.dataset.copy)));
+    $('downloadConfig').addEventListener('click', () =>
+      download('experiment.yaml', JSON.stringify(currentConfig, null, 2) + '\n'));
+    $('downloadBatchConfig').addEventListener('click', () => {
+      // An untouched suggested name gets a new time stamp at every download (unless the batch is being resumed).
+      if (!checked('batchResume') && value('batchOutputDir') === lastBatchSuggestion) {
+        batchStamp = timeStamp();
+        refreshBatchOutputName();
+        renderBatchCommand();
+      }
+      if (currentBatchSpec) download('camrie_experiment.json', JSON.stringify(currentBatchSpec, null, 2) + '\n');
+    });
+    $('batchResume').addEventListener('change', renderBatchCommand);
+    for (const id of ['rawPath', 'rawOutput', 'rawReconstruction', 'rawFilter', 'rawComplex', 'rawImageOS', 'rawKspaceOS']) {
+      $(id).addEventListener('input', renderRawCommand);
+      $(id).addEventListener('change', renderRawCommand);
+    }
+    function tokenizeCommands(text) {
+      const commands = [[]];
+      let token = null;
+      let quote = null;
+      const flush = () => { if (token !== null) { commands[commands.length - 1].push(token); token = null; } };
+      const split = () => { flush(); if (commands[commands.length - 1].length) commands.push([]); };
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (quote) {
+          if (c === quote) {
+            if (quote === "'" && text[i + 1] === "'") { token += "'"; i++; } else quote = null;
+          } else if (c === '\\' && quote === '"' && /["\\$`]/.test(text[i + 1] || '')) {
+            token += text[++i];
+          } else token += c;
+        } else if (c === "'" || c === '"') {
+          quote = c; if (token === null) token = '';
+        } else if ((c === '\\' || c === '`') && /^\r?\n/.test(text.slice(i + 1, i + 3))) {
+          flush(); i += text[i + 1] === '\r' ? 2 : 1;
+        } else if (/\s/.test(c)) {
+          if (c === '\n') split(); else flush();
+        } else if (c === ';' || (c === '&' && text[i + 1] === '&')) {
+          split(); if (c === '&') i++;
+        } else token = (token || '') + c;
+      }
+      flush();
+      return commands.filter((command) => command.length);
+    }
+
+    function commandFlags(tokens, start) {
+      const flags = {};
+      const positional = [];
+      let current = null;
+      for (const token of tokens.slice(start)) {
+        if (/^--[A-Za-z]/.test(token)) {
+          current = token.slice(2);
+          flags[current] = [];
+        } else if (current) flags[current].push(token);
+        else positional.push(token);
+      }
+      return { flags, positional };
+    }
+
+    function applyCommandText(text) {
+      const commands = tokenizeCommands(text);
+      let run = null;
+      let phantom = null;
+      for (const tokens of commands) {
+        const runAt = tokens.findIndex((t, i) => /(^|[\\/])camrie(\.exe)?$/.test(t) && tokens[i + 1] === 'run');
+        const phantomAt = tokens.findIndex((t) => /(^|[\\/])camrie-phantom(\.exe)?$/.test(t));
+        if (runAt >= 0) run = commandFlags(tokens, runAt + 2);
+        else if (phantomAt >= 0) phantom = commandFlags(tokens, phantomAt + 1);
+      }
+      if (!run) return { error: 'No "camrie run" command found.' };
+      return applyRunFlags(run.flags, phantom, 'command');
+    }
+
+    // The option flags a native configuration (experiment.yaml / resolved_config.yaml) stands for.
+    function flagsFromConfig(config) {
+      const flags = {};
+      const warnings = [];
+      const section = (name) => (config[name] && typeof config[name] === 'object' ? config[name] : {});
+      const put = (flag, entry) => {
+        if (entry === null || entry === undefined) return;
+        flags[flag] = (Array.isArray(entry) ? entry : [entry]).map((item) => (typeof item === 'object' ? JSON.stringify(item) : String(item)));
+      };
+      const body = section('body_model');
+      const units = body.units && typeof body.units === 'object' ? body.units : {};
+      for (const map of maps) {
+        const flag = map.name.replace('_', '-');
+        put(flag, body[map.name]);
+        put(`${flag}-unit`, units[map.name]);
+      }
+      const acquisition = section('acquisition');
+      put('sequence', acquisition.sequence);
+      put('b0', acquisition.b0);
+      const prescription = section('prescription');
+      if (prescription.affine) flags.affine = [JSON.stringify(prescription.affine)];
+      put('normal', prescription.slice_normal);
+      put('isocenter', prescription.isocenter_mm);
+      put('rotation-deg', prescription.rotation_deg);
+      put('translation-mm', prescription.translation_mm);
+      put('num-slices', prescription.num_slices);
+      put('slice-gap-mm', prescription.slice_gap_mm);
+      const isochromats = section('isochromats');
+      put('reference', isochromats.reference);
+      const methods = Array.isArray(isochromats.methods) ? isochromats.methods : isochromats.methods ? [isochromats.methods] : [];
+      if (methods.length > 1) warnings.push(`The configuration lists ${methods.length} sampling methods; only the first (${methods[0]}) was loaded.`);
+      put('method', methods[0]);
+      put('margin-mm', isochromats.margin_mm);
+      put('seed', isochromats.seed);
+      for (const [name, entry] of Object.entries(isochromats.parameters || {})) put(name.replace(/_/g, '-'), entry);
+      const execution = section('execution');
+      put('device', execution.device);
+      put('cpu-percent', execution.cpu_percent);
+      put('gpu-slices', execution.gpu_slices);
+      put('threads', execution.n_threads);
+      put('parallel-slices', execution.parallel_slices);
+      const reconstruction = section('reconstruction');
+      put('reconstruction', reconstruction.module);
+      put('filter', reconstruction.filter);
+      put('image-oversampling', reconstruction.image_oversampling);
+      put('kspace-oversampling', reconstruction.kspace_oversampling);
+      const output = section('output');
+      put('output-dir', output.dir);
+      for (const key of ['save_complex', 'save_raw', 'save_isochromats', 'debug']) if (output[key]) flags[key.replace('_', '-')] = [];
+      return { flags, warnings };
+    }
+
+    const looksLikeConfig = (text) => /^\s*\{/.test(text) || /^\s*(body_model|acquisition)\s*:/m.test(text);
+
+    // JSON is read here; YAML (a resolved_config.yaml written by a run, for example) is read by the server.
+    async function parseConfigText(text) {
+      try {
+        return JSON.parse(text);
+      } catch (jsonError) {
+        if (/^\s*\{/.test(text)) throw new Error(`The configuration is not valid JSON: ${jsonError.message}`);
+      }
+      if (!serverAvailable()) throw new Error('Reading YAML needs camrie-playground; a page opened from disk reads JSON only.');
+      const response = await fetch('/api/parse-config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      return payload.config;
+    }
+
+    function applyConfig(config) {
+      if (!config || typeof config !== 'object' || Array.isArray(config)) return { error: 'The configuration must be a mapping of sections.' };
+      if (!['body_model', 'acquisition', 'prescription', 'isochromats', 'execution', 'reconstruction', 'output']
+        .some((name) => config[name])) return { error: 'No configuration sections found (body_model, acquisition, ...).' };
+      const { flags, warnings } = flagsFromConfig(config);
+      const result = applyRunFlags(flags, null, 'configuration');
+      result.warnings.unshift(...warnings);
+      return result;
+    }
+
+    function applyRunFlags(flags, phantom, origin) {
+      const notes = [];
+      const warnings = [];
+      const used = new Set();
+      const take = (name) => { used.add(name); return flags[name]; };
+      const has = (name) => name in flags;
+      const setField = (id, text) => { $(id).value = text; };
+      const setSelect = (id, text, label) => {
+        const select = $(id);
+        if ([...select.options].some((option) => option.value === text)) select.value = text;
+        else warnings.push(`${label}: "${text}" is not an available option.`);
+      };
+      const one = (name) => { const v = take(name); return v.length ? v[0] : ''; };
+      const fire = (id) => $(id).dispatchEvent(new Event('change', { bubbles: true }));
+
+      // Body model
+      if (phantom) {
+        warnings.push('The camrie-phantom command was ignored: create phantoms on the Library page, then select them here.');
+      }
+      for (const map of maps) {
+        const flag = map.name.replace('_', '-');
+        if (has(flag)) setField(`map_${map.name}`, one(flag));
+        else setField(`map_${map.name}`, '');
+        if (has(`${flag}-unit`)) setSelect(`unit_${map.name}`, one(`${flag}-unit`), `${map.label} units`);
+        else $(`unit_${map.name}`).value = defaultUnits[map.name];
+      }
+
+      // Sequence and geometry
+      if (has('sequence')) setField('sequence', one('sequence'));
+      if (has('b0')) setField('b0', one('b0'));
+      for (const [flag, label] of [['matrix', '--matrix'], ['fov-mm', '--fov-mm'], ['slice-thickness-mm', '--slice-thickness-mm'],
+                                   ['geometry', '--geometry']]) {
+        if (!has(flag)) continue;
+        take(flag);
+        warnings.push(`${label} was removed: the matrix, oversampling, FOV and slice thickness are read from the sequence, so it was ignored.`);
+      }
+      if (has('num-slices')) setField('numSlices', one('num-slices'));
+      if (has('slice-gap-mm')) setField('sliceGap', one('slice-gap-mm'));
+
+      // Prescription
+      let mode = 'normal';
+      if (has('affine')) {
+        mode = 'affine';
+        setField('affineInput', take('affine').join(' '));
+      } else if (has('rotation-deg') || has('translation-mm')) {
+        mode = 'rotation';
+        const r = has('rotation-deg') ? take('rotation-deg') : ['0', '0', '0'];
+        if (r.length === 3) { setField('rotationX', r[0]); setField('rotationY', r[1]); setField('rotationZ', r[2]); }
+        else warnings.push('--rotation-deg needs three values.');
+        setField('translation', has('translation-mm') ? take('translation-mm').join(' ') : '0 0 0');
+        if (has('normal')) setSelect('rotationPlane', take('normal').join(' '), 'Starting plane');
+        setField('baseCenter', has('isocenter') ? take('isocenter').join(' ') : '');
+      } else {
+        if (has('normal')) { setField('normal', take('normal').join(' ')); setField('plane', ['0 0 1', '1 0 0', '0 1 0'].includes(value('normal')) ? value('normal') : 'custom'); }
+        setField('isocenter', has('isocenter') ? take('isocenter').join(' ') : '');
+      }
+      $('prescriptionMode').value = mode;
+      fire('prescriptionMode');
+
+      // Sampling
+      if (has('reference')) setSelect('reference', one('reference'), 'Reference');
+      if (has('margin-mm')) setField('margin', take('margin-mm').join(' '));
+      if (has('seed')) setField('seed', one('seed')); else setField('seed', '');
+      const methodName = has('method') ? one('method') : 'regular';
+      const method = methodDefinitions.find((item) => item.name === methodName);
+      if (!method) {
+        warnings.push(`Unknown sampling method "${methodName}".`);
+      } else {
+        selectedMethod = method.name;
+        $('samplingMethod').value = method.name;
+        const pastedAuto = has('spacing-mm') && String(one('spacing-mm')).toLowerCase() === 'auto';
+        spacingEdited = has('spacing-mm') && !pastedAuto;
+        // A pasted command with neither sizing option used the package default (subdivisions 1 1 1).
+        if (pastedAuto && method.parameters.includes('spacing_mm')) { cellSizeMode = 'auto'; take('spacing-mm'); }
+        else if (method.parameters.includes('spacing_mm') && has('spacing-mm') && !has('subdivisions')) cellSizeMode = 'spacing_mm';
+        else if (method.parameters.includes('subdivisions')) cellSizeMode = 'subdivisions';
+        renderParameters();
+        for (const name of method.parameters) {
+          const flag = name.replace(/_/g, '-');
+          const input = $(`parameter_${name}`);
+          if (has(flag) && input) input.value = take(flag).join(' ');
+          else if (input) input.value = parameterDefinitions[name].defaultValue;
+        }
+      }
+
+      // Execution and outputs
+      const simple = { device: 'device', reconstruction: 'reconstruction', filter: 'filter',
+        'image-oversampling': 'imageOversampling', 'kspace-oversampling': 'kspaceOversampling' };
+      for (const [flag, id] of Object.entries(simple)) if (has(flag)) setSelect(id, one(flag), `--${flag}`);
+      setField('cpuPercent', has('cpu-percent') ? one('cpu-percent') : '100');
+      setField('gpuSlices', has('gpu-slices') ? one('gpu-slices') : '1');
+      const batchPage = document.documentElement.classList.contains('experiments-mode');
+      let pastedOutput = null;
+      if (batchPage) {
+        // The batch directory is generated from the configuration, so the loaded one is not kept.
+        if (has('output-dir')) take('output-dir');
+        notes.push('This is now the base configuration of the batch: choose what to vary in the batch builder on the right and append the variants (the batch output directory was renamed for this configuration).');
+      } else if (has('output-dir')) {
+        pastedOutput = one('output-dir');
+      }
+      for (const [flag, id] of [['save-complex', 'saveComplex'], ['save-raw', 'saveRaw'], ['save-isochromats', 'saveIsochromats'], ['debug', 'debug']]) {
+        $(id).checked = has(flag);
+        used.add(flag);
+      }
+      for (const flag of Object.keys(flags)) if (!used.has(flag)) warnings.push(`Option --${flag} is not editable in this form and was ignored.`);
+      if (!phantom) notes.push(`Body model and sequence were set from the ${origin}; a file that is not in the library is shown with a note.`);
+
+      if (has('sequence')) fire('sequence');
+      update();
+      if (pastedOutput !== null) {
+        // The pasted directory stays until a parameter changes the suggestion.
+        setField('output', pastedOutput);
+        lastOutputSuggestion = encodedExperimentName(false);
+        update();
+      }
+      return { notes, warnings };
+    }
+
+    $('applyCommand').addEventListener('click', async () => {
+      const status = $('pasteStatus');
+      let result;
+      try {
+        const text = $('pasteCommand').value;
+        result = looksLikeConfig(text) ? applyConfig(await parseConfigText(text)) : applyCommandText(text);
+      } catch (error) {
+        result = { error: `Could not read the input: ${error.message}` };
+      }
+      status.hidden = false;
+      if (result.error) {
+        status.textContent = result.error;
+        status.className = 'info err';
+      } else {
+        status.textContent = ['Form filled.', ...result.notes, ...result.warnings].join(' ');
+        status.className = `info ${result.warnings.length ? 'warn' : 'ok'}`;
+      }
+    });
+    $('loadConfigFile').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      $('pasteCommand').value = await file.text();
+      event.target.value = '';
+      $('applyCommand').click();
+    });
+    $('batchTypeHelp').textContent = batchTypeHelp.sampling;
+    renderBatchRuns();
+    renderSequenceInspector();
+    update();
+    loadSequenceLibrary();
+    loadBodyLibrary();
+  </script>
+</body>
+</html>

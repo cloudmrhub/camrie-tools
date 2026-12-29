@@ -70,7 +70,7 @@ class InstallationSmokeTests(unittest.TestCase):
             )
 
     def test_required_python_dependencies_are_importable(self) -> None:
-        required = ["numpy", "SimpleITK", "pypulseq", "vtk", "matplotlib"]
+        required = ["numpy", "scipy", "SimpleITK", "h5py", "pypulseq", "matplotlib", "yaml"]
         missing: list[str] = []
 
         for module_name in required:
@@ -89,44 +89,11 @@ class InstallationSmokeTests(unittest.TestCase):
             )
 
     def test_camrie_tools_package_imports_with_bundled_julia_script(self) -> None:
-        import camrie_tools
+        from camrie_tools.simulation import simulate_batch_path
 
-        simulate_batch = Path(camrie_tools.simulate_batch_path())
+        simulate_batch = Path(simulate_batch_path())
         self.assertTrue(simulate_batch.exists(), f"Missing bundled Julia script: {simulate_batch}")
         self.assertEqual(simulate_batch.name, "simulate_batch.jl")
-
-    def test_julia_installer_command_adds_expected_packages(self) -> None:
-        from camrie_tools._julia import build_julia_command
-
-        cmd = build_julia_command(project_dir="/tmp/camrie-julia")
-
-        self.assertEqual(cmd[0], "julia")
-        self.assertIn("--project=/tmp/camrie-julia", cmd)
-        self.assertIn(
-            'Pkg.PackageSpec(url="https://github.com/cloudmrhub/KomaInterface.jl.git", rev="master")',
-            cmd[-1],
-        )
-        self.assertIn('Pkg.add("CUDA")', cmd[-1])
-        self.assertIn("Pkg.activate", cmd[-1])
-        self.assertIn("Pkg.instantiate()", cmd[-1])
-        self.assertIn("Pkg.precompile()", cmd[-1])
-        self.assertNotIn("Pkg.update()", cmd[-1])
-
-    def test_installation_checker_reports_success_when_dependencies_are_available(self) -> None:
-        from unittest import mock
-
-        from camrie_tools import _installation_check
-
-        completed = subprocess.CompletedProcess(
-            ["julia", "-e", ""],
-            0,
-            stdout="Julia package OK\n",
-            stderr=None,
-        )
-        with mock.patch.object(_installation_check.shutil, "which", return_value="/usr/bin/julia"):
-            with mock.patch.object(Path, "exists", return_value=True):
-                with mock.patch.object(_installation_check, "_run_julia_check", return_value=completed):
-                    self.assertEqual(_installation_check.main(["--cpu"]), 0)
 
     def test_concentric_phantom_reconstruction_smoke(self) -> None:
         if os.environ.get("CAMRIE_RUN_RECON_SMOKE", "").strip().lower() not in {
@@ -142,19 +109,9 @@ class InstallationSmokeTests(unittest.TestCase):
         from camrie_tools._reconstruction_smoke import run_reconstruction_smoke
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            summary = run_reconstruction_smoke(
-                output_dir=tmpdir,
-                grid_size=11,
-                phantom_kind="concentric",
-                n_threads=1,
-            )
-
-            self.assertGreater(summary["spin_count"], 0)
-            self.assertEqual(summary["phantom_kind"], "concentric")
-            self.assertEqual(summary["reconstruction_shape"], [128, 128])
-            self.assertGreater(summary["peak"], 0.0)
-            self.assertGreater(summary["total_signal"], 0.0)
-            self.assertTrue(Path(summary["outputs"]["reconstruction_preview"]).exists())
+            summary = run_reconstruction_smoke(output_dir=tmpdir, n_threads=1)
+            self.assertEqual(len(summary['cases']), 2)
+            self.assertTrue(all(case['raw_round_trip'] == 'identical' for case in summary['cases']))
 
     def test_bundled_nifti_data_loads_and_is_consistent(self) -> None:
         self._require_full_mode()
@@ -186,7 +143,7 @@ class InstallationSmokeTests(unittest.TestCase):
     def test_pulseq_parser_reads_bundled_sequence(self) -> None:
         self._require_full_mode()
         self._require_modules("SimpleITK")
-        from MRI_pipeline import read_pulseq_params
+        from camrie_tools.sequence import read_sequence_params
 
         preferred = [
             DATA_DIR / "ge.seq",
@@ -205,8 +162,8 @@ class InstallationSmokeTests(unittest.TestCase):
             f"No .seq files found in test data directory: {DATA_DIR}",
         )
 
-        params = read_pulseq_params(str(seq_path))
-        self.assertGreater(params["nF"], 0)
+        params = read_sequence_params(str(seq_path))
+        self.assertGreater(params["nF_raw"], 0)
         self.assertGreater(params["nP"], 0)
         self.assertEqual(len(params["fov_mm"]), 2)
 

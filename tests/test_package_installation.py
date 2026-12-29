@@ -1,147 +1,87 @@
-"""Minimal package installation smoke tests.
-
-These checks intentionally avoid the heavier MRI runtime dependencies so they
-can run immediately after an editable install.
-"""
-
-from __future__ import annotations
-
-import sys
-import unittest
+﻿"""Package resources and installer behavior, including a strictly non-mutating matching install."""
 from pathlib import Path
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-SRC_DIR = REPO_ROOT / "src"
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
-
-
-class CamrieToolsInstallationTests(unittest.TestCase):
-    def test_import_and_package_data(self) -> None:
-        import camrie_tools
-
-        simulate_batch = Path(camrie_tools.simulate_batch_path())
-        self.assertTrue(simulate_batch.exists())
-        self.assertEqual(simulate_batch.name, "simulate_batch.jl")
-
-        sequence = Path(camrie_tools.sequence_path())
-        self.assertTrue(sequence.exists())
-        self.assertEqual(sequence.suffix, ".seq")
-
-    def test_root_and_packaged_julia_entrypoints_match(self) -> None:
-        root_script = REPO_ROOT / "src" / "simulate_batch.jl"
-        packaged_script = REPO_ROOT / "src" / "camrie_tools" / "simulate_batch.jl"
-
-        self.assertTrue(root_script.exists())
-        self.assertTrue(packaged_script.exists())
-        self.assertEqual(root_script.read_text(), packaged_script.read_text())
-
-    def test_julia_installer_command_shape(self) -> None:
-        from camrie_tools._julia import build_julia_command
-
-        command = build_julia_command(project_dir="/tmp/camrie-julia")
-
-        self.assertEqual(command[0], "julia")
-        self.assertIn("--project=/tmp/camrie-julia", command)
-        self.assertIn("--startup-file=no", command)
-        self.assertIn(
-            'Pkg.PackageSpec(url="https://github.com/cloudmrhub/KomaInterface.jl.git", rev="master")',
-            command[-1],
-        )
-        self.assertIn('Pkg.add("CUDA")', command[-1])
-        self.assertIn("Pkg.activate", command[-1])
-        self.assertIn("Pkg.instantiate()", command[-1])
-        self.assertIn("Pkg.precompile()", command[-1])
-        self.assertNotIn("Pkg.update()", command[-1])
-
-    def test_julia_installer_normalizes_ssh_repository_urls(self) -> None:
-        from camrie_tools._julia import build_julia_command
-
-        command = build_julia_command(
-            project_dir="/tmp/camrie-julia",
-            repository_url="git@github.com:cloudmrhub/KomaInterface.jl.git",
-            branch="master",
-        )
-
-        self.assertIn(
-            'Pkg.PackageSpec(url="ssh://git@github.com/cloudmrhub/KomaInterface.jl.git", rev="master")',
-            command[-1],
-        )
-        self.assertIn('Pkg.add("CUDA")', command[-1])
-
-    def test_julia_installer_cpu_mode_skips_cuda(self) -> None:
-        from camrie_tools._julia import build_julia_command
-
-        command = build_julia_command(project_dir="/tmp/camrie-julia", cpu=True)
-
-        self.assertIn("KomaInterface.jl.git", command[-1])
-        self.assertNotIn("CUDA", command[-1])
-
-    def test_julia_installer_update_mode_runs_pkg_update(self) -> None:
-        from camrie_tools._julia import build_julia_command
-
-        command = build_julia_command(project_dir="/tmp/camrie-julia", update=True)
-
-        self.assertIn("Pkg.update()", command[-1])
-        self.assertIn("Pkg.precompile()", command[-1])
-
-    def test_packaged_example_sequence_is_parseable(self) -> None:
-        from camrie_tools._example import EXAMPLE_SEQUENCE
-
-        self.assertIn("[DEFINITIONS]", EXAMPLE_SEQUENCE)
-        self.assertIn("[ADC]", EXAMPLE_SEQUENCE)
-        self.assertIn("FOV 0.220 0.180 0.005", EXAMPLE_SEQUENCE)
-
-    def test_circular_reconstruction_smoke_phantom_shape(self) -> None:
-        from camrie_tools._reconstruction_smoke import create_circular_phantom
-
-        phantom = create_circular_phantom(grid_size=11, radius_mm=45.0)
-
-        self.assertGreater(len(phantom["rho"]), 0)
-        self.assertEqual(len(phantom["x"]), len(phantom["rho"]))
-        self.assertEqual(len(phantom["y"]), len(phantom["rho"]))
-        self.assertEqual(len(phantom["z"]), len(phantom["rho"]))
-        self.assertEqual(phantom["name"], "circular_smoke_phantom")
-
-    def test_default_reconstruction_smoke_phantom_matches_local_test(self) -> None:
-        import numpy as np
-
-        from camrie_tools._reconstruction_smoke import create_concentric_cylinder_phantom
-
-        phantom = create_concentric_cylinder_phantom(
-            grid_size=31,
-            inner_radius_mm=30.0,
-            outer_radius_mm=60.0,
-        )
-
-        self.assertGreater(len(phantom["rho"]), 0)
-        self.assertEqual(phantom["name"], "concentric_cylinder_smoke_phantom")
-        self.assertTrue(np.isclose(phantom["rho"], 1.0).any())
-        self.assertTrue(np.isclose(phantom["rho"], 0.8).any())
-        self.assertTrue(np.isclose(phantom["t1"], 0.8).any())
-        self.assertTrue(np.isclose(phantom["t1"], 1.2).any())
-        self.assertTrue(np.isclose(phantom["t2"], 0.06).any())
-        self.assertTrue(np.isclose(phantom["t2"], 0.08).any())
-        self.assertEqual(phantom["slice_geometry"]["inner_radius_mm"], 30.0)
-        self.assertEqual(phantom["slice_geometry"]["outer_radius_mm"], 60.0)
-        self.assertEqual(phantom["slice_geometry"]["inner"]["t1_ms"], 800.0)
-        self.assertEqual(phantom["slice_geometry"]["outer"]["t1_ms"], 1200.0)
-
-    def test_reconstruction_preview_writer_creates_png(self) -> None:
-        import tempfile
-
-        import numpy as np
-        from camrie_tools._reconstruction_smoke import save_reconstruction_preview
-
-        image = np.eye(8, dtype=np.float32)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            preview_path = Path(tmpdir) / "preview.png"
-            saved = Path(save_reconstruction_preview(image, preview_path))
-
-            self.assertTrue(saved.exists())
-            self.assertEqual(saved.suffix, ".png")
-            self.assertGreater(saved.stat().st_size, 0)
+from unittest import mock
+import pytest
+from camrie_tools import _julia
+from camrie_tools.simulation import resolve_julia_backend, simulate_batch_path
+from camrie_tools.sequence import sequence_path
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
+def test_package_resources():
+    assert Path(simulate_batch_path()).is_file()
+    assert Path(sequence_path()).suffix == '.seq'
+    assert Path(sequence_path()).is_file()
+
+
+def test_installer_command_pins_both_packages_and_uses_shared_backend(tmp_path):
+    command = _julia.build_julia_command(tmp_path,cpu=True)
+    assert command[0] == resolve_julia_backend().executable
+    assert f'--project={tmp_path.resolve()}' in command
+    assert 'version="0.10.4"' in command[-1]
+    assert _julia.DEFAULT_BRANCH in command[-1]
+    assert 'Pkg.update' not in command[-1] and 'CUDA' not in command[-1]
+    assert 'Pkg.add("CUDA")' in _julia.build_julia_command(tmp_path,cpu=False)[-1]
+
+
+def test_matching_install_does_not_run_package_manager_or_change_files(tmp_path):
+    manifest = tmp_path/'Manifest.toml'
+    manifest.write_text('preserved')
+    deps={'KomaMRI':{'version':'0.10.4'},'KomaInterface':{'version':'0.1.6','revision':_julia.DEFAULT_BRANCH}}
+    with mock.patch.object(_julia,'query_dependencies',return_value=deps), \
+         mock.patch.object(_julia.subprocess,'run',side_effect=AssertionError('package mutation')):
+        assert _julia.install_julia_deps(tmp_path,cpu=True)==0
+    assert manifest.read_text()=='preserved'
+    assert list(tmp_path.iterdir())==[manifest]
+
+
+@pytest.mark.parametrize('cpu',[False,True])
+def test_warmup_package_is_written_for_the_installation_type(tmp_path,cpu):
+    with mock.patch.object(_julia.subprocess,'run',return_value=mock.Mock(returncode=0)) as run, \
+         mock.patch.object(_julia,'verify_warmup'), \
+         mock.patch.object(_julia,'query_dependencies',return_value=DEPS):
+        _julia.install_warmup(tmp_path,{},cpu)
+    sources = (tmp_path/'CamrieWarmup'/'src'/'CamrieWarmup.jl').read_text(encoding='utf-8')
+    project = (tmp_path/'CamrieWarmup'/'Project.toml').read_text(encoding='utf-8')
+    assert ('CUDA' in project) is (not cpu)
+    assert ('using CUDA' in sources) is (not cpu)
+    assert ('run_workload(seq_path) ' in sources) is cpu
+    assert 'PRESERVE_DIRECT' in run.call_args[0][0][-1]
+    assert run.call_args[1]['env']['CAMRIE_WARMUP_SEQ'].endswith('PD-Weighted_Spin_Echo.seq')
+    assert _julia.warmup_status(tmp_path,DEPS)==('ok','')
+
+
+DEPS={'Julia':{'version':'1.12.6'},'KomaMRI':{'version':'0.10.4'},'KomaInterface':{'version':'0.1.6'},'CUDA':{'version':'6.2.0'}}
+
+
+def test_warmup_status_reports_missing_and_stale(tmp_path):
+    assert _julia.warmup_status(tmp_path,DEPS)[0]=='missing'
+    with mock.patch.object(_julia.subprocess,'run',return_value=mock.Mock(returncode=0)), \
+         mock.patch.object(_julia,'verify_warmup'), mock.patch.object(_julia,'query_dependencies',return_value=DEPS):
+        _julia.install_warmup(tmp_path,{},False)
+    newer = dict(DEPS,Julia={'version':'1.13.0'})
+    state,reason = _julia.warmup_status(tmp_path,newer)
+    assert state=='stale' and 'julia' in reason
+
+
+@pytest.mark.parametrize('nvidia,system,machine,expected',[('cuda','Linux','x86_64','cuda'),(None,'darwin','arm64','metal'),
+                                                          (None,'Linux','x86_64','cpu')])
+def test_detect_hardware(nvidia,system,machine,expected):
+    out = mock.Mock(stdout='GPU 0: NVIDIA')
+    with mock.patch.object(_julia.shutil,'which',return_value='nvidia-smi' if nvidia else None), \
+         mock.patch.object(_julia.subprocess,'run',return_value=out), \
+         mock.patch.object(_julia.sys,'platform',system.lower()), mock.patch.object(_julia.platform,'machine',return_value=machine):
+        assert _julia.detect_hardware()==expected
+
+
+def test_auto_installs_the_cpu_variant_without_an_nvidia_gpu():
+    with mock.patch.object(_julia,'detect_hardware',return_value='cpu'), \
+         mock.patch.object(_julia,'install_julia_deps',return_value=0) as install:
+        assert _julia.main(['--auto','--warmup'])==0
+    assert install.call_args[0][2] is True and install.call_args[0][3] is True
+
+
+@pytest.mark.parametrize('option',['--branch','--update'])
+def test_installer_rejects_unpinned_overrides(option):
+    with pytest.raises(SystemExit) as exc:
+        _julia.main([option,'main'])
+    assert exc.value.code==2

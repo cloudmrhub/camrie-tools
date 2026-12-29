@@ -1,0 +1,6 @@
+# Portable source line endings; native sequence fixtures retain their bytes.
+*.py text eol=lf
+*.jl text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+.gitignore text eol=lf

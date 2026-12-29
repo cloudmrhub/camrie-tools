@@ -1,137 +1,61 @@
-"""Installation checks for CAMRIE tools."""
-
+"""Read-only package and pinned backend installation diagnostics."""
 from __future__ import annotations
-
 import argparse
 import importlib
-import os
-import shutil
+import re
+from importlib import metadata
+from pathlib import Path
 import subprocess
 import sys
-import tempfile
-from pathlib import Path
-from typing import Optional, Sequence
+from camrie_tools.simulation import resolve_julia_backend, simulate_batch_path
+from camrie_tools._julia import query_dependencies, matching_dependencies
 
+PYTHON_DEPENDENCIES=('numpy','scipy','SimpleITK','h5py','pypulseq','matplotlib','yaml')
 
-PYTHON_DEPENDENCIES = ("numpy", "SimpleITK", "vtk", "tqdm", "pypulseq", "matplotlib")
-DEFAULT_JULIA_PROJECT = Path.home() / ".camrie" / "julia"
-
-
-def _check_python_dependencies() -> list[str]:
-    errors: list[str] = []
-    os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
-    for module_name in PYTHON_DEPENDENCIES:
-        try:
-            importlib.import_module(module_name)
-        except ImportError as exc:
-            errors.append(f"missing Python dependency {module_name}: {exc}")
-    return errors
-
-
-def _check_package_data() -> list[str]:
+def main(argv=None):
+    parser=argparse.ArgumentParser(description='Report Python/package/Julia locations and verify pinned scientific dependencies.')
+    parser.add_argument('--cpu',action='store_true',help='skip CUDA import check')
+    parser.add_argument('--project-dir',default=None,help='Julia project (default: shared backend environment selection)')
+    args=parser.parse_args(argv)
+    errors=[]
     import camrie_tools
+    print(f'Python: {sys.executable}\ncamrie_tools: {camrie_tools.__file__}\nVersion: {metadata.version("camrie-tools")}')
+    project_file = Path(camrie_tools.__file__).resolve().parents[2]/'pyproject.toml'
+    if project_file.is_file():
+        declared = re.search(r'^version\s*=\s*"([^"]+)"', project_file.read_text(), re.M)
+        if declared is None or declared.group(1) != metadata.version('camrie-tools'):
+            errors.append('camrie-tools metadata version differs from pyproject.toml')
+    for name in PYTHON_DEPENDENCIES:
+        try:
+            importlib.import_module(name)
+        except ImportError as exc:
+            errors.append(f'{name}: not found ({exc})')
+    if not Path(simulate_batch_path()).is_file():
+        errors.append('bundled simulate_batch.jl: not found')
+    backend=resolve_julia_backend()
+    project=Path(args.project_dir or backend.project).expanduser().resolve()
+    print(f'Julia executable: {backend.executable}\nJulia project: {project}')
+    try:
+        deps=query_dependencies(project)
+        for name in ('Julia','KomaMRI','KomaInterface'):
+            print(f'{name}: {deps.get(name,"not found")}')
+        if not matching_dependencies(deps,args.cpu):
+            errors.append('KomaMRI/KomaInterface/CUDA: missing or pinned version mismatch')
+        expression='using KomaInterface; println("KomaInterface import OK")'
+        if not args.cpu:
+            expression+='; using CUDA; println("CUDA functional: ", CUDA.functional())'
+        result=subprocess.run([backend.executable,f'--project={project}','--startup-file=no','-e',expression],
+                              capture_output=True,text=True,check=False)
+        print(result.stdout.strip())
+        if result.returncode:
+            errors.append('Julia imports failed: '+result.stderr.strip())
+    except (OSError,RuntimeError) as exc:
+        errors.append(f'Julia/backend: not found ({exc})')
+    for error in errors:
+        print(error,file=sys.stderr)
+    if not errors:
+        print('CAMRIE installation check passed.')
+    return 1 if errors else 0
 
-    simulate_batch = Path(camrie_tools.simulate_batch_path())
-    if not simulate_batch.exists():
-        return [f"missing bundled Julia script: {simulate_batch}"]
-    return []
-
-
-def _run_julia_check(
-    expression: str,
-    project_dir: Path,
-) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["julia", f"--project={project_dir}", "--startup-file=no", "-e", expression],
-        check=False,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-
-
-def _check_julia_dependencies(
-    project_dir: Path,
-    cpu: bool,
-) -> tuple[list[str], list[str]]:
-    errors: list[str] = []
-    notes: list[str] = []
-
-    if shutil.which("julia") is None:
-        return ["julia was not found on PATH"], notes
-
-    if not project_dir.exists():
-        return [
-            f"CAMRIE Julia project was not found: {project_dir}. "
-            "Run `camrie-install-julia --cpu` or `camrie-install-julia` first."
-        ], notes
-
-    os.environ["CAMRIE_JULIA_PROJECT"] = str(project_dir)
-    os.environ["JULIA_PROJECT"] = str(project_dir)
-
-    koma = _run_julia_check('using KomaInterface; println("KomaInterface OK")', project_dir)
-    if koma.returncode != 0:
-        errors.append("KomaInterface.jl is not importable:\n" + koma.stdout.strip())
-    else:
-        notes.append(koma.stdout.strip())
-
-    if cpu:
-        notes.append("CUDA.jl check skipped for CPU-only installation.")
-        return errors, notes
-
-    cuda = _run_julia_check(
-        'using CUDA; println("CUDA.jl OK"); println("CUDA functional: ", CUDA.functional())',
-        project_dir,
-    )
-    if cuda.returncode != 0:
-        errors.append("CUDA.jl is not importable:\n" + cuda.stdout.strip())
-    else:
-        notes.append(cuda.stdout.strip())
-
-    return errors, notes
-
-
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Check a CAMRIE tools installation.")
-    parser.add_argument(
-        "--cpu",
-        action="store_true",
-        help="Check a CPU-only Julia installation and skip CUDA.jl import checks.",
-    )
-    parser.add_argument(
-        "--project-dir",
-        default=str(DEFAULT_JULIA_PROJECT),
-        help=f"CAMRIE Julia project directory. Default: {DEFAULT_JULIA_PROJECT}",
-    )
-    return parser
-
-
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = _build_parser().parse_args(argv)
-    project_dir = Path(args.project_dir).expanduser()
-
-    print("Checking CAMRIE Python package...")
-    errors = _check_python_dependencies()
-    errors.extend(_check_package_data())
-
-    print("Checking CAMRIE Julia packages...")
-    print(f"Julia project: {project_dir}")
-    julia_errors, notes = _check_julia_dependencies(project_dir=project_dir, cpu=args.cpu)
-    errors.extend(julia_errors)
-
-    for note in notes:
-        if note:
-            print(note)
-
-    if errors:
-        print("\nInstallation check failed:", file=sys.stderr)
-        for error in errors:
-            print(f"- {error}", file=sys.stderr)
-        return 1
-
-    print("CAMRIE installation check passed.")
-    return 0
-
-
-if __name__ == "__main__":
+if __name__=='__main__':
     raise SystemExit(main())

@@ -1,0 +1,8 @@
+name = "CamrieWarmup"
+uuid = "af58eb09-adef-45cd-8b2f-420272fa730b"
+version = "0.1.0"
+
+[deps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba" # [cuda]
+KomaInterface = "9794c921-2f20-4b80-af8f-6c29bed33f82"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"

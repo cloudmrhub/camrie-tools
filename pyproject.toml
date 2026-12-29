@@ -4,37 +4,42 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "camrie-tools"
-version = "1.1"
+version = "2.0.0"
 description = "Python tools for CAMRIE, including the Koma MRI simulation pipeline."
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "SimpleITK",
     "numpy",
-    "vtk",
-    "tqdm",
+    "scipy",
+    "h5py",
     "pypulseq",
     "matplotlib",
+    "PyYAML",
 ]
 
 [project.optional-dependencies]
-app = ["streamlit", "plotly"]
 hdf5 = ["h5py"]
+test = ["pytest", "hypothesis"]
+playground = ["flask>=2.2"]
 
 [project.scripts]
-camrie-koma-pipeline = "camrie_tools.MRI_pipeline:main"
+camrie = "camrie_tools.cli:main"
 camrie-install-julia = "camrie_tools._julia:main"
 camrie-test-installation = "camrie_tools._installation_check:main"
-camrie-example = "camrie_tools._example:main"
 camrie-reconstruction-smoke = "camrie_tools._reconstruction_smoke:main"
+camrie-phantom = "camrie_tools.phantom:main"
+camrie-playground = "camrie_tools.playground_server:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
-py-modules = ["MRI_pipeline"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["camrie_tools*"]
 
 [tool.setuptools.package-data]
-camrie_tools = ["simulate_batch.jl", "sequences/*"]
+camrie_tools = ["simulate_batch.jl", "sequences/*", "julia/CamrieWarmup/Project.toml", "julia/CamrieWarmup/src/*.jl"]
+
+[tool.pytest.ini_options]
+markers = ["slow: real Julia/KomaMRI tests that take minutes; deselect with -m \"not slow\"", "suite: full orientation regression suite"]

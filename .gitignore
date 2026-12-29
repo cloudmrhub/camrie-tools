@@ -9,3 +9,22 @@ build/
 dist/
 src/camrie_tools/__pycache__/
 *.pyc
+
+# Local-only credentials, experiment pages and generated artifacts
+.env
+.env.*
+!.env.example
+.aws/
+.hypothesis/
+docs/camrie-v2-playground*.html
+smoke-results/
+/playground/sessions/
+/results/
+/experiments/
+/phantom-example/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+.camrie-playground/
