@@ -367,6 +367,36 @@ def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[
     return analysis, nominal_nx if explicit_nx is None else None, float(inferred_oversampling)
 
 
+def _clamp_overshooting_edges(seq) -> None:
+    """Undo pypulseq's edge guess for arbitrary gradients that end on (or cross) zero.
+
+    Files older than Pulseq 1.5 do not store the edge values, so pypulseq extrapolates the last half raster step. A shape
+    whose final sample is zero then gets a nonzero edge of the opposite sign, and ``calculate_kspace`` joins that edge to
+    the next gradient on the axis: a false ky/kz ramp under the readout. Only this in-memory copy, used for reading the
+    metadata, is changed; the simulated file is not.
+    """
+    from types import SimpleNamespace
+
+    from pypulseq.decompress_shape import decompress_shape
+
+    library = seq.grad_library
+    final_samples: Dict[int, float] = {}
+    changed = False
+    for key, data in list(library.data.items()):
+        if library.type[key] != "g" or int(data[4]) != 0:      # an explicit time shape stores its own edge samples
+            continue
+        amplitude, last, shape_id = float(data[0]), float(data[2]), int(data[3])
+        if shape_id not in final_samples:
+            stored = seq.shape_library.data[shape_id]
+            shape = decompress_shape(SimpleNamespace(num_samples=int(stored[0]), data=np.asarray(stored[1:])))
+            final_samples[shape_id] = float(shape[-1])
+        if last != 0.0 and amplitude * final_samples[shape_id] * last <= 0.0:
+            library.data[key] = (*data[:2], 0.0, *data[3:])
+            changed = True
+    if changed:
+        seq.block_cache.clear()
+
+
 def _pulseq_encoding(path: str) -> Dict[str, Any]:
     try:
         import pypulseq as pp
@@ -377,6 +407,7 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
         with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
             warnings.simplefilter("ignore")
             seq.read(path, detect_rf_use=False)
+            _clamp_overshooting_edges(seq)
         definitions = dict(seq.definitions)
         order = sorted(seq.block_events)
         values: Dict[str, Any] = {}

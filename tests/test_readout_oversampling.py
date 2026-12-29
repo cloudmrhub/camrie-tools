@@ -317,3 +317,39 @@ def test_raw_reconstruction_supports_independent_oversampling_choices_without_mu
     np.testing.assert_array_equal(stored["signal"], signal)
     np.testing.assert_array_equal(stored["k"], k)
     assert hashlib.sha256(raw_path.read_bytes()).digest() == before
+
+
+def test_gradient_shape_ending_on_zero_does_not_fake_a_cross_axis_ramp():
+    """Pulseq 1.4 stores no edge values; pypulseq's guess for a shape ending on zero drew a ky ramp under the readout."""
+    import numpy as np
+    import pypulseq as pp
+
+    from camrie_tools import sequence
+
+    system = pp.Opts(max_grad=40, grad_unit="mT/m", max_slew=200, slew_unit="T/m/s")
+    seq = pp.Sequence(system)
+    nx, fov = 32, 0.256
+    readout = pp.make_trapezoid("x", flat_area=nx / fov, flat_time=3.2e-3, system=system)
+    adc = pp.make_adc(num_samples=2 * nx, duration=readout.flat_time, delay=readout.rise_time, system=system)
+    ramp = np.concatenate([np.linspace(0, 1, 20), np.ones(20), np.linspace(1, 0, 20)])
+    for line in range(4):
+        waveform = (line + 1) * 4e5 * ramp
+        seq.add_block(pp.make_arbitrary_grad("y", waveform, first=0, last=0, system=system))
+        seq.add_block(readout, adc)
+        seq.add_block(pp.make_arbitrary_grad("y", -waveform, first=0, last=0, system=system))
+
+    # what pypulseq's reader stores for these shapes in a 1.4 file: last = (3 * w[-1] - w[-2]) / 2, with w[-1] = 0
+    library = seq.grad_library
+    for key, data in list(library.data.items()):
+        if library.type[key] == "g":
+            library.data[key] = (*data[:2], -data[0] * ramp[-2] / 2, *data[3:])
+    seq.block_cache.clear()
+    samples = [2 * nx] * 4
+    analysis, _, _ = sequence._infer_cartesian_readout(seq, samples, [256.0, 256.0], None)
+    assert analysis["status"] == "non_cartesian_readout"
+
+    sequence._clamp_overshooting_edges(seq)
+    analysis, inferred_nx, oversampling = sequence._infer_cartesian_readout(seq, samples, [256.0, 256.0], None)
+    assert analysis["status"] == "inferred", analysis["reason"]
+    assert (inferred_nx, oversampling) == (nx, 2.0)
+    assert analysis["max_cross_axis_step_m_inv"] < 1e-6
