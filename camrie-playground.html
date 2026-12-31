@@ -153,7 +153,7 @@
         <div id="sequenceStatus" class="info" role="status">Select a sequence to read its explicit metadata and available acquisition events.</div>
         <div class="sequence-plot">
           <h3>Selected Pulseq sequence diagram</h3>
-          <div id="sequencePlotStatus" class="info" role="status">Choose a .seq file to plot RF, gradient, and ADC events.</div>
+          <div id="sequencePlotStatus" class="info" role="status">Choose a .seq or .mtrk file to plot RF, gradient, and ADC events.</div>
           <img id="sequencePlot" alt="Pulseq sequence diagram showing RF, gradient, and ADC events" hidden>
         </div>
         <div class="grid three">
@@ -212,7 +212,7 @@
 
       <section id="libraryPage" class="library-only">
         <h2>Sequences</h2>
-        <p class="muted">Pulseq <code>.seq</code> files in the sequence library folder (<code>playground_sequences/</code>). The Single run and Batch experiments pages select from this list. Pulseq's <a href="https://github.com/pulseq/pulseq/tree/master/tests" target="_blank" rel="noreferrer">test directory</a> has fixtures; not all are complete imaging acquisitions, and CAMRIE rejects the ones it cannot reconstruct.</p>
+        <p class="muted">Pulseq <code>.seq</code> and <code>.mtrk</code> files in the sequence library folder (<code>playground_sequences/</code>). The Single run and Batch experiments pages select from this list. Pulseq's <a href="https://github.com/pulseq/pulseq/tree/master/tests" target="_blank" rel="noreferrer">test directory</a> has fixtures; not all are complete imaging acquisitions, and CAMRIE rejects the ones it cannot reconstruct.</p>
         <div class="grid">
           <label class="full">Sequence in the library
             <select id="libSequenceSelect"><option value="">Loading the sequence library…</option></select>
@@ -224,9 +224,9 @@
         </div>
         <details>
           <summary>Add a sequence to the library</summary>
-          <p class="muted">Choose a Pulseq <code>.seq</code> file. It is copied into the library; an existing name is never overwritten.</p>
+          <p class="muted">Choose a Pulseq <code>.seq</code> or an <code>.mtrk</code> file. It is copied into the library; an existing name is never overwritten.</p>
           <div class="grid">
-            <label>Pulseq file<input id="sequenceAddFile" type="file" accept=".seq"></label>
+            <label>Sequence file<input id="sequenceAddFile" type="file" accept=".seq,.mtrk"></label>
             <label>Name (optional, defaults to the file name)<input id="sequenceAddName" placeholder="my-sequence.seq" autocomplete="off"></label>
           </div>
           <p><button type="button" id="sequenceAddButton">Add to library</button></p>
@@ -389,7 +389,7 @@
           <strong>Isochromat spacing and ghosting: read this before choosing a spacing.</strong>
           <p><b>Why it happens.</b> A regular lattice with spacing <i>d</i> samples the dephasing of each gradient, exp(i·2π·k·z), only at discrete points. The signal is therefore periodic in <i>k</i> with period 1/<i>d</i>. When <i>k·d</i> reaches 1 cycle every lattice point has the same phase, so spoilers, crushers and prephasers stop dephasing the signal and it comes back as ghosts or stripes. Between 0.5 and 1 cycle the dephasing is only partial. The <i>k</i> that matters is the largest gradient moment of the whole sequence after excitation (prephasers, spoilers, crushers), not only the one reached during the readout. Example, spoiled GRE with 1333 1/m on the slice axis: 2 mm gives 2.67 cycles, 0.8 mm 1.07, 0.75 mm 1.00 (ghosts), 0.2 mm 0.27 (clean).</p>
           <p><b>How to control it.</b> Keep <i>k·d</i> ≤ 0.5 on every axis, i.e. <i>d</i> ≤ 0.5/<i>k</i><sub>max</sub>. Either pick <b>Automatic spacing</b> (recommended), or enter a finer spacing yourself (the number of isochromats grows as 1/(dx·dy·dz), so make only the axes that need it fine), or use a jittered/random method (stratified with jitter ≥ 0.25, random, halton, sobol), which turns coherent ghosts into noise.</p>
-          <p><b>How Automatic decides.</b> At run start the sequence's gradient trajectory is followed (k resets at excitation and changes sign at refocusing pulses) to get <i>k</i><sub>max</sub> per axis. The spacing is then <i>d</i> = min(0.5/<i>k</i><sub>max</sub>, cap) per axis, where cap is half a voxel in plane and a quarter of the slice thickness through the slice, with a floor of 0.05 mm. Each axis gets its own spacing, so far fewer isochromats are needed than a uniformly fine lattice. It needs a Pulseq .seq file: the .mtrk reader only extracts metadata, not per-block gradient areas, so for .mtrk the run fails with an error and you must enter the spacing yourself (keep <i>k·d</i> ≤ 0.5). This is a current limitation, not a limit of the method. The chosen values and any warnings are written to sampling_report.json.</p>
+          <p><b>How Automatic decides.</b> At run start the sequence's gradient trajectory is followed (k resets at excitation and changes sign at refocusing pulses) to get <i>k</i><sub>max</sub> per axis. The spacing is then <i>d</i> = min(0.5/<i>k</i><sub>max</sub>, cap) per axis, where cap is half a voxel in plane and a quarter of the slice thickness through the slice, with a floor of 0.05 mm. Each axis gets its own spacing, so far fewer isochromats are needed than a uniformly fine lattice. If the sequence repeats quickly, the grid is made finer until at most 1% of the spoiled signal comes back in later repetitions (a regular grid can fall back in phase). It works for .seq and .mtrk files. The chosen values and any warnings are written to sampling_report.json.</p>
           <p><b>Using fewer isochromats.</b> The count scales as 1/(dx·dy·dz). With Automatic spacing, the <i>multiplier</i> field coarsens each axis (for example 1 1 2 doubles the slice spacing and halves the points). Above 1 the lattice may alias again, so combine it with the <b>stratified</b> method and jitter 1 (aliasing then becomes noise instead of ghosts) and compare the image with the multiplier-1 result. Coarsen first the axis with the largest k (usually the slice axis).</p>
           <div id="spacingGuideLive" class="info"></div>
         </div>
@@ -777,7 +777,7 @@
       if (metadataOrigin === 'python') {
         return inspectedSequence === sequencePathForCli() ? metadata : null;
       }
-      if (metadataOrigin === 'browser' && selectedSequenceFile && path) {
+      if (['browser', 'server'].includes(metadataOrigin) && selectedSequenceFile && path) {
         const basename = path.split(/[\\/]/).pop();
         return basename.toLowerCase() === selectedSequenceFile.name.toLowerCase() ? metadata : null;
       }
@@ -1334,11 +1334,12 @@
       const voxel = sequenceVoxel();
       if (!k || !voxel) {
         live.className = 'info';
-        live.textContent = 'This sequence\'s gradient moments are not known yet: choose a .seq sequence while camrie-playground (the server) is running, and this box shows the automatic spacing and whether the current spacing is safe. spacing auto works without it, because it reads the file when the run starts.';
+        live.textContent = 'This sequence\'s gradient moments are not known yet: choose a sequence while camrie-playground (the server) is running, and this box shows the automatic spacing and whether the current spacing is safe. spacing auto works without it, because it reads the file when the run starts.';
         return;
       }
       const scale = cellSizeMode === 'auto' ? currentAutoScale() : [1, 1, 1];
-      const auto = autoSpacing(k, voxel, scale);
+      // the server also accounts for what a repetition leaves on the isochromats (isochromats.spoiling_spacing_mm)
+      const auto = Array.isArray(report.auto_spacing_mm) ? report.auto_spacing_mm.map((d, axis) => d * scale[axis]) : autoSpacing(k, voxel, scale);
       const lines = [`Largest gradient moment of this sequence (readout, phase, slice): ${k.map((v) => formatNumber(v, 4)).join(' · ')} 1/m. Automatic spacing${scale.some((n) => n !== 1) ? ` (with the multiplier)` : ''}: ${auto.map((v) => formatNumber(v, 3)).join(' × ')} mm.`];
       let unsafe = false;
       const jitterInput = $('parameter_jitter');
@@ -1370,6 +1371,9 @@
             }
           });
           if (!unsafe) lines.push('The current spacing is within the limit on every axis (at most 0.5 cycles per point).');
+          if (!unsafe && current.reduce((a, b) => a * b, 1) > 1.01 * auto.reduce((a, b) => a * b, 1)) {
+            lines.push('It uses fewer isochromats than Automatic. With a short TR the spoiled signal may come back as copies of the object; the run warns about it.');
+          }
         }
       }
       live.className = `info ${unsafe ? 'warn' : 'ok'}`;
@@ -2077,6 +2081,7 @@
       syncBodyLibrarySelection();
       syncSequenceLibrarySelection();
       refreshDefaultSpacing();
+      refreshSpacingGuide();
       refreshOutputNames();
       const errors = [];
       const supportingFiles = {};
@@ -2761,7 +2766,7 @@
 
     async function addSequenceToLibrary() {
       const files = $('sequenceAddFile').files;
-      if (!files.length) return setLibraryStatus('sequenceAddStatus', 'Choose a Pulseq .seq file first.', 'warn');
+      if (!files.length) return setLibraryStatus('sequenceAddStatus', 'Choose a .seq or .mtrk file first.', 'warn');
       const form = new FormData();
       form.append('file', files[0], files[0].name);
       if (value('sequenceAddName')) form.append('name', value('sequenceAddName'));
@@ -2811,8 +2816,7 @@
         if ($('sequenceFile').files[0] !== currentFile) return;
         if (!response.ok) {
           $('sequenceStatus').textContent += ` Python reader: ${payload.error}`;
-          if (file.name.toLowerCase().endsWith('.seq')) await showSequencePlot(file.name, 'upload');
-          else clearSequencePlot('Plots are available for Pulseq .seq files.');
+          await showSequencePlot(file.name, 'upload');
           return;
         }
         applyMetadata(payload, 'server');
@@ -2822,8 +2826,7 @@
         }
         if (clearMismatchedBrowserMetadata()) update();
         update();
-        if (file.name.toLowerCase().endsWith('.seq')) await showSequencePlot(file.name, 'upload');
-        else clearSequencePlot('Plots are available for Pulseq .seq files.');
+        await showSequencePlot(file.name, 'upload');
       } catch (error) {
         // No camrie-playground server behind this page; keep the browser-parsed metadata.
       }
@@ -2875,13 +2878,13 @@
       if (file) {
         $('sequenceLibrary').value = '';
         selectedSequenceFile = file;
-        clearSequencePlot('Reading sequence; the Pulseq plot will appear after server inspection.');
+        clearSequencePlot('Reading sequence; the plot will appear after server inspection.');
         setBusy(true);
         inspectSelectedSequence(file).finally(() => setBusy(false));
       } else {
         selectedSequenceFile = null;
         resetSequenceMetadata();
-        clearSequencePlot('Choose a repository or uploaded .seq file to display its Pulseq plot.');
+        clearSequencePlot('Choose a library or uploaded sequence to display its plot.');
         $('sequenceStatus').textContent = 'No sequence selected. The CLI will read the terminal-visible sequence path.';
         $('sequenceStatus').className = 'info';
         update();
@@ -2891,7 +2894,7 @@
       $('sequenceLibrary').value = '';
       sequenceIsBundled = false;
       $('bundledSequence').value = '';
-      clearSequencePlot('Choose a repository or uploaded .seq file to display its Pulseq plot.');
+      clearSequencePlot('Choose a library or uploaded sequence to display its plot.');
       if (metadataOrigin === 'python' && inspectedSequence !== sequencePathForCli()) {
         resetSequenceMetadata();
         $('sequenceStatus').textContent = 'Sequence path changed; imported metadata was cleared. Select the matching file or import fresh Python inspection output.';

@@ -294,11 +294,12 @@ def julia_session(*, use_gpu: bool, n_threads: Optional[int] = None, backend: Op
 def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs: Sequence[str], *, b0: float = 3.0,
                     use_gpu: bool = False, n_threads: Optional[int] = None, expected_sha256: Optional[str] = None,
                     backend: Optional[JuliaBackend] = None, batch_id: Optional[str] = None,
-                    parallel: int = 1) -> BatchResult:
+                    parallel: int = 1, profiles: bool = False) -> BatchResult:
     """Simulate every phantom in one Julia process; raises SimulationError/GpuUnavailableError, never retries or falling back.
 
     ``n_threads`` defaults to every core available to the process. ``parallel`` slices are simulated at the same time
-    (the CPU threads are shared out between them)."""
+    (the CPU threads are shared out between them). With ``profiles`` each signal is the list of its readouts, which may have
+    different lengths (calibration scans)."""
     if not phantom_paths or len(phantom_paths) != len(sim_output_dirs):
         raise SimulationError("a Slice_Batch needs one output directory for each phantom file and at least one phantom")
     if n_threads is None:
@@ -343,6 +344,11 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
     for out in sim_output_dirs:
         with open(os.path.join(out, "info.json")) as handle:
             info = json.load(handle)
+        if profiles:
+            with np.load(info["signal_flat"], allow_pickle=False) as loaded:
+                kspace.append(np.split(loaded["data"], np.cumsum(loaded["profile_lengths"])[:-1]))
+            infos.append(info)
+            continue
         if not info.get("rectangular"):
             raise UnsupportedAcquisitionError(
                 f"Slice_Batch {batch_id}: the profiles have different lengths (non-rectangular acquisition, e.g. EPI or "

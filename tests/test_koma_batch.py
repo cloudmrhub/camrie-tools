@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from camrie_tools import simulation
+from camrie_tools import _julia, simulation
 from camrie_tools.sequence import read_sequence_params, sequence_path
 from test_sequence import build_pulseq
 
@@ -75,7 +75,7 @@ def test_three_slices_in_one_batch_load_the_sequence_exactly_once(pulseq_batch):
     assert result.report["n_entries"] == 3 and result.backend == "cpu"
     assert result.report["sequence_unchanged"] is True and result.report["threads"] == 4
     versions = result.report["koma_versions"]
-    assert versions["KomaMRI"] == "0.10.4" and versions["KomaInterface"] == "0.1.6" and versions["KomaMRICore"]
+    assert versions["KomaMRI"] == _julia.KOMA_VERSION and versions["KomaInterface"] == _julia.INTERFACE_VERSION and versions["KomaMRICore"]
     # identical phantoms through the same unmodified sequence give identical signals (no state leaks between slices)
     np.testing.assert_array_equal(result.kspace[0], result.kspace[1])
     np.testing.assert_array_equal(result.kspace[0], result.kspace[2])
@@ -149,11 +149,16 @@ def test_mtrk_events_passed_to_koma_equal_the_events_in_the_file(mtrk_batch):
     adcs = [e["adc"] for e in events if e["adc"]]
     assert len(adcs) == params["nP"] == raw["infos"]["pelines"]
     assert {a["N"] for a in adcs} == {params["nF_raw"]}                         # samples per ADC event, oversampling included
-    assert {round(a["T"] * 1e6, 6) for a in adcs} == {float(adc_object["duration"])}      # ADC window equals the object (us)
+    # T runs from the first to the last sample, which lie in the middle of their dwell times
+    dwell = adc_object["duration"] / params["nF_raw"]
+    assert {round(a["T"] * 1e6, 6) for a in adcs} == {round(adc_object["duration"] - dwell, 6)}
     assert sum(a["N"] for a in adcs) == params["n_adc"]
     rfs = [e["rf"] for e in events if e["rf"]]
     assert len(rfs) == 2 * raw["infos"]["pelines"]                              # excitation + refocusing per TR
-    assert sorted({round(r["duration_s"] * 1e6) for r in rfs}) == sorted({int(o["duration"]) for o in rf_objects})
+    def first_to_last(pulse):                                                   # magnitude and phase alternate in the array
+        samples = len(raw["arrays"][pulse["array"]]["data"]) // 2
+        return round(pulse["duration"] * (samples - 1) / samples)
+    assert sorted({round(r["duration_s"] * 1e6) for r in rfs}) == sorted({first_to_last(o) for o in rf_objects})
     # the RF `use` labels Koma infers from its computed flip angle are recorded for the M2T gate, not asserted here
 
 

@@ -27,7 +27,9 @@ function run_workload(seq_path::AbstractString; gpu::Bool = false)
     sim_params = Koma.KomaMRICore.default_sim_params()
     sim_params["gpu"] = gpu
     sim_params["Nthreads"] = 1
-    Koma.simulate(warmup_phantom(), seq, Koma.Scanner(; B0 = 3.0); sim_params)
+    B0 = 3.0
+    scanner = isdefined(Koma, :HardwareLimits) ? Koma.Scanner(limits = Koma.HardwareLimits(; B0)) : Koma.Scanner(; B0)
+    Koma.simulate(warmup_phantom(), seq, scanner; sim_params)
     return nothing
 end
 

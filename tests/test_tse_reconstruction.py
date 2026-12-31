@@ -73,6 +73,22 @@ def test_multi_readout_train_requires_native_refocusing_before_each_echo(missing
         rec.check_supported(events, k, matrix)
 
 
+@pytest.mark.parametrize('pulse_first', [True, False])
+def test_refocusing_pulse_and_readout_may_share_a_block(pulse_first):
+    k, events, matrix, _ = tse_acquisition()
+    shared = []
+    for event in events:
+        if event['adc']:                        # merge the readout with the pulse in front of it
+            shared[-1] = {'rf': {**shared[-1]['rf'], 'delay': 0.0 if pulse_first else 2e-3}, 'adc': {**event['adc'], 'delay': 1e-3}}
+        else:
+            shared.append(event)
+    if pulse_first:
+        rec.check_supported(shared, k, matrix)
+    else:                                       # the pulse only comes after the first echo
+        with pytest.raises(UnsupportedAcquisitionError, match='refocusing'):
+            rec.check_supported(shared, k, matrix)
+
+
 @pytest.mark.parametrize('defect,reason', [
     ('nonconstant_ky', 'ky is not constant'), ('duplicate_ky', 'duplicate ky'),
     ('through_plane', 'kz is not constant'), ('reversal', 'monotonic'),
@@ -81,7 +97,7 @@ def test_tse_does_not_relax_trajectory_validation(defect, reason):
     k, events, matrix, _ = tse_acquisition()
     if defect == 'nonconstant_ky': k[0, 1, 1] += 1
     elif defect == 'duplicate_ky': k[1, :, 1] = k[0, :, 1]
-    elif defect == 'through_plane': k[0, :, 2] = 1
+    elif defect == 'through_plane': k[0, :, 2] = 0.1 * abs(k[1, 0, 1] - k[0, 0, 1])   # a tenth of a line step
     else: k[0, 2, 0] = k[0, 0, 0]-1
     with pytest.raises(UnsupportedAcquisitionError, match=reason):
         rec.check_supported(events, k, matrix)

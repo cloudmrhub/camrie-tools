@@ -643,6 +643,9 @@ def _generate_candidates(ctx: _Context, name: str, rng: np.random.Generator) -> 
 AUTO = "auto"
 MAX_PHASE_CYCLES_PER_STEP = 0.5   # a lattice with k·d above this aliases (at k·d = 1 every point has the same phase)
 MIN_AUTO_SPACING_MM = 0.05        # floor of the automatic spacing: finer lattices are not practical
+SPOILED_T2_MS = 100.0             # typical tissue; fluid keeps its signal longer and may still show faint copies
+MAX_RETURNING_SIGNAL = 0.01       # part of the spoiled signal the automatic spacing accepts
+WARN_RETURNING_SIGNAL = 0.10
 _AXES = ("readout", "phase", "slice")
 
 
@@ -663,6 +666,37 @@ def auto_spacing_mm(k_extent_per_m: Sequence[float], voxel_mm: Sequence[float],
     return out
 
 
+def returning_signal(spacing_mm: Sequence[float], voxel_mm: Sequence[float], repetition: Mapping[str, Any]) -> float:
+    """Largest part of the spoiled signal which a lattice wrongly brings back after some repetitions (0 to 1).
+
+    A repetition leaves ``moment_per_m`` on the isochromats. After n repetitions the points of a lattice are in phase
+    again when n·k·d is a whole number on all three axes together. Close to that, the distance from the whole number is
+    a remaining moment, which a voxel with soft edges (a Gaussian as wide as the voxel at half height) averages out. The
+    signal decays with T2 (SPOILED_T2_MS) in the meantime.
+    """
+    interval = float(repetition["interval_ms"])
+    n = np.arange(1, max(int(4.0 * SPOILED_T2_MS / interval), 1) + 1)
+    exponent, false = n * interval / SPOILED_T2_MS, np.zeros(n.size, dtype=bool)
+    for d, extent, k in zip(spacing_mm, voxel_mm, repetition["moment_per_m"]):
+        turns = n * k * 1e-3 * d
+        whole = np.rint(turns)
+        exponent = exponent + (np.pi * extent * (turns - whole) / d) ** 2 / (4.0 * math.log(2.0))
+        false |= whole != 0                                     # without a whole turn the signal is not an error of the grid
+    return float(np.max(np.where(false, np.exp(-exponent), 0.0)))
+
+
+def spoiling_spacing_mm(spacing_mm: Sequence[float], voxel_mm: Sequence[float], repetition: Mapping[str, Any]) -> List[float]:
+    """The lattice with the fewest points, not coarser than ``spacing_mm``, which keeps spoiled signal away."""
+    steps = [np.arange(1.0, 0.09, -0.03) if abs(k) > 0 else np.ones(1) for k in repetition["moment_per_m"]]
+    scales = np.stack(np.meshgrid(*steps, indexing="ij"), -1).reshape(-1, 3)
+    for scale in scales[np.argsort(-scales.prod(1), kind="stable")]:
+        candidate = [max(float(d * s), MIN_AUTO_SPACING_MM) for d, s in zip(spacing_mm, scale)]
+        if returning_signal(candidate, voxel_mm, repetition) <= MAX_RETURNING_SIGNAL:
+            return candidate
+    return [max(0.1 * float(d), MIN_AUTO_SPACING_MM) if abs(k) > 0 else float(d)
+            for d, k in zip(spacing_mm, repetition["moment_per_m"])]
+
+
 def lattice_spacing_mm(methods: Sequence[str], parameters: Mapping[str, Any], voxel_mm: Sequence[float]) -> Optional[List[float]]:
     """Spacing of the coherent lattice the methods produce, or None when they produce none (random methods, a jittered
     ``stratified`` lattice, adaptive methods). ``regular`` and a ``stratified`` lattice with little jitter are coherent."""
@@ -677,8 +711,9 @@ def lattice_spacing_mm(methods: Sequence[str], parameters: Mapping[str, Any], vo
 
 
 def aliasing_warnings(methods: Sequence[str], parameters: Mapping[str, Any], k_extent_per_m: Sequence[float],
-                      voxel_mm: Sequence[float]) -> List[str]:
-    """One message per axis whose lattice spacing is too coarse for the sequence's largest gradient moment."""
+                      voxel_mm: Sequence[float], repetition: Optional[Mapping[str, Any]] = None) -> List[str]:
+    """One message per axis whose lattice spacing is too coarse for the sequence's largest gradient moment, and one if the
+    lattice falls back in phase after some repetitions (``returning_signal``)."""
     spacing = lattice_spacing_mm(methods, parameters, voxel_mm)
     if spacing is None:
         return []
@@ -692,19 +727,32 @@ def aliasing_warnings(methods: Sequence[str], parameters: Mapping[str, Any], k_e
                 f"dephased (spoiled) signal re-appears and shows as ghosting. Use spacing_mm 'auto' "
                 f"(about {max(MAX_PHASE_CYCLES_PER_STEP / (k * 1e-3), MIN_AUTO_SPACING_MM):.3g} mm here), a finer spacing, "
                 f"or a jittered/random method.")
+    returning = returning_signal(spacing, voxel_mm, repetition) if repetition else 0.0
+    if returning > WARN_RETURNING_SIGNAL:
+        messages.append(
+            f"up to {100 * returning:.0f} % of the spoiled signal comes back after some repetitions, because the points of "
+            f"this grid turn by whole cycles together; it shows as copies of the object. Use spacing_mm 'auto' or a finer spacing.")
     return messages
 
 
-def resolve_auto_spacing(parameters: Mapping[str, Any], k_extent_per_m: Sequence[float], voxel_mm: Sequence[float]):
+def resolve_auto_spacing(parameters: Mapping[str, Any], k_extent_per_m: Sequence[float], voxel_mm: Sequence[float],
+                         repetition: Optional[Mapping[str, Any]] = None):
     """Replace ``spacing_mm: auto`` by the numbers; returns ``(parameters, report)`` (``report`` is None without auto)."""
     if parameters.get("spacing_mm") != AUTO:
         return parameters, None
     scale = tuple(parameters.get("auto_scale", (1.0, 1.0, 1.0)))
-    spacing = auto_spacing_mm(k_extent_per_m, voxel_mm, scale)
+    spacing = auto_spacing_mm(k_extent_per_m, voxel_mm)
+    if repetition:
+        spacing = spoiling_spacing_mm(spacing, voxel_mm, repetition)
+    spacing = [d * float(factor) for d, factor in zip(spacing, scale)]
     report = {"spacing_mm": spacing, "k_max_per_m": [float(k) for k in k_extent_per_m], "axes": list(_AXES),
               "auto_scale": list(scale),
               "rule": f"d = min({MAX_PHASE_CYCLES_PER_STEP} / k_max, readout/phase voxel / 2, slice thickness / 4), "
-                      f"at least {MIN_AUTO_SPACING_MM} mm, times auto_scale"}
+                      f"at least {MIN_AUTO_SPACING_MM} mm, times auto_scale; finer if a repetition leaves a moment on the "
+                      f"isochromats, so that at most {MAX_RETURNING_SIGNAL:.0%} of the spoiled signal comes back"}
+    if repetition:
+        report["repetition"] = dict(repetition)
+        report["returning_signal"] = returning_signal(spacing, voxel_mm, repetition)
     resolved = {key: value for key, value in parameters.items() if key != "auto_scale"}
     return {**resolved, "spacing_mm": tuple(spacing)}, report
 

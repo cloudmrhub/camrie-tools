@@ -233,6 +233,20 @@ def resized_readout_geometry(geometry: AcquisitionGeometry, nx: int) -> Acquisit
     )
 
 
+def sequence_stack_geometry(geometry: AcquisitionGeometry, num_slices: int, slice_spacing_mm: float) -> AcquisitionGeometry:
+    """The slice stack a multislice sequence plays, centered and oriented like the prescribed one."""
+    axes = geometry.axes()
+    center = geometry.slice_center((geometry.num_slices - 1) / 2.0)
+    dx, dy = geometry.voxel_mm
+    linear = np.column_stack((dx * axes[0], dy * axes[1], slice_spacing_mm * axes[2]))
+    affine = np.eye(4)
+    affine[:3, :3] = linear
+    affine[:3, 3] = center - linear @ np.array(
+        [(geometry.matrix[1] - 1) / 2.0, (geometry.matrix[0] - 1) / 2.0, (num_slices - 1) / 2.0])
+    return AcquisitionGeometry(geometry.matrix, geometry.fov_mm, geometry.slice_thickness_mm, float(slice_spacing_mm),
+                               int(num_slices), affine)
+
+
 def build_acquisition_geometry(*, matrix, fov_mm, slice_thickness_mm, slice_gap_mm, num_slices, affine=None,
                                normal=None, isocenter=None, body_center=None) -> AcquisitionGeometry:
     """Resolve the prescription into an AcquisitionGeometry or raise ConfigurationError naming every problem.
@@ -343,6 +357,20 @@ def _export_mismatches(image: "sitk.Image", expected: "sitk.Image", volume: np.n
     return out
 
 
+def replace_file(source, path) -> None:
+    """``os.replace``, tried again for a moment while Windows denies it."""
+    # Windows can briefly deny replacement while an external reader holds the file.
+    # Keep the validated file intact and atomic; persistent failures still propagate.
+    for attempt in range(6):
+        try:
+            os.replace(source, path)
+            break
+        except OSError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.01 * 2**attempt)
+
+
 def write_nifti(volume, geometry: AcquisitionGeometry, path) -> str:
     """Write ``volume`` ([num_slices, Ny, Nx]) on the acquisition grid of ``geometry`` and verify it by reading back.
 
@@ -366,16 +394,7 @@ def write_nifti(volume, geometry: AcquisitionGeometry, path) -> str:
         mismatches = _export_mismatches(sitk.ReadImage(tmp), expected, vol)
         if mismatches:
             raise ExportError("exported file does not match the prescription: " + "; ".join(mismatches))
-        # Windows can briefly deny replacement while an external reader holds the file.
-        # Keep the validated file intact and atomic; persistent failures still propagate.
-        for attempt in range(6):
-            try:
-                os.replace(tmp, path)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 5:
-                    raise
-                time.sleep(0.01 * 2**attempt)
+        replace_file(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)

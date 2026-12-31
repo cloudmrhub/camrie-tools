@@ -31,6 +31,8 @@ SAMPLING_METHODS = (
     "voxel_center_boundary_refine", "adaptive_edge", "adaptive_rho", "importance_grad", "octree_adaptive",
 )
 
+DEFAULT_SAMPLING_METHOD = "regular"
+
 REFERENCES = ("sequence", "body")
 FILTERS = ("hamming", "none")
 OVERSAMPLING_CHOICES = ("retain", "remove")
@@ -499,6 +501,17 @@ def _parameters(raw: Any, methods: Tuple[str, ...], reference: Optional[str], er
     return resolved
 
 
+def _default_sampling(iso: Mapping[str, Any]) -> Any:
+    """The method parameters to use; without a method and a spacing, ``spacing_mm: auto``."""
+    parameters = iso.get("parameters")
+    if "methods" in iso or not isinstance(parameters, (Mapping, type(None))):
+        return parameters
+    parameters = dict(parameters or {})
+    if "spacing_mm" not in parameters and "subdivisions" not in parameters:
+        parameters["spacing_mm"] = "auto"
+    return parameters
+
+
 def default_method_parameters(methods: Tuple[str, ...]) -> Dict[str, Any]:
     """The parameter defaults of the given (already normalised) methods."""
     return _parameters({}, tuple(methods), None, [])
@@ -694,10 +707,10 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
         reference = _choice(reference_raw, "isochromats.reference", REFERENCES, errors)
     methods: Tuple[str, ...] = ()
     try:
-        methods = normalize_isochromat_methods(iso.get("methods", ["regular"]))
+        methods = normalize_isochromat_methods(iso.get("methods", DEFAULT_SAMPLING_METHOD))
     except ConfigurationError as exc:
         errors.append(f"isochromats.methods: {exc}")
-    parameters = _parameters(iso.get("parameters"), methods, reference, errors) if methods else {}
+    parameters = (_parameters(_default_sampling(iso), methods, reference, errors) if methods else {})
     margin = _vector(iso.get("margin_mm", (0.0, 0.0, 0.0)), "isochromats.margin_mm", errors, minimum=0.0)
     seed_raw = iso.get("seed")
     seed = (secrets.randbits(32) if seed_raw is None else

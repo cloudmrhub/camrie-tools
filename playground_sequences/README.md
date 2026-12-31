@@ -1,6 +1,6 @@
-# Local Pulseq playground sequences
+# Local playground sequences
 
-Put `.seq` files directly in this directory. The local `camrie-playground` server lists them in
+Put `.seq` and `.mtrk` files directly in this directory. The local `camrie-playground` server lists them in
 the sequence selector, inspects the selected file, and displays its RF, gradient, and ADC plot.
 Reload the page after adding files. Nested directories are not scanned.
 
@@ -18,5 +18,4 @@ are not added to Git by default.
 
 Pulseq's generated test fixtures are not necessarily full imaging acquisitions: CAMRIE still
 applies its geometry requirements and supported-reconstruction checks. The browser file picker
-remains available for one-off sequences and supports `.seq` and `.mtrk`; the repository library is
-for Pulseq `.seq` files.
+remains available for one-off sequences.

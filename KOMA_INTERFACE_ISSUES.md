@@ -1,5 +1,7 @@
 # Pinned backend issues — reproducible evidence
 
+> Since 2026-12-31 the backend is KomaMRI 0.15.0 with KomaInterface 0.2.1 (`af108480`, branch `dev-v2`), which reads the pulse purpose from the file. The issues below were recorded with the previous backend.
+
 Environment: Julia 1.12.6; KomaMRI 0.10.4; KomaMRICore/KomaMRIBase 0.11.3; KomaInterface 0.1.6, commit 778cee8db4b67cb55d6c337627fb9e6d1ec1912e. No upstream files are modified by CAMRIE v2 recovery.
 
 ## 1. MTRK RF purpose and discretization

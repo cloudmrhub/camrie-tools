@@ -17,16 +17,35 @@ def test_installer_command_pins_both_packages_and_uses_shared_backend(tmp_path):
     command = _julia.build_julia_command(tmp_path,cpu=True)
     assert command[0] == resolve_julia_backend().executable
     assert f'--project={tmp_path.resolve()}' in command
-    assert 'version="0.10.4"' in command[-1]
+    for name,version in _julia.KOMA_PACKAGES.items():
+        assert f'name="{name}", version="{version}"' in command[-1]
     assert _julia.DEFAULT_BRANCH in command[-1]
     assert 'Pkg.update' not in command[-1] and 'CUDA' not in command[-1]
-    assert 'Pkg.add("CUDA")' in _julia.build_julia_command(tmp_path,cpu=False)[-1]
+    assert f'name="CUDA", version="{_julia.CUDA_VERSION}"' in _julia.build_julia_command(tmp_path,cpu=False)[-1]
+
+
+def test_workload_preferences_keep_existing_settings(tmp_path):
+    path = tmp_path/'LocalPreferences.toml'
+    path.write_text('[CUDA_Runtime_jll]\nversion = "12.6"')
+    _julia.disable_workloads(tmp_path)
+    first = path.read_text()
+    _julia.disable_workloads(tmp_path)
+    assert path.read_text() == first and first.startswith('[CUDA_Runtime_jll]\nversion = "12.6"\n')
+    assert first.count('precompile_workload = false') == 2
+
+
+def test_another_version_of_a_pinned_package_does_not_match():
+    deps = {**{name:{'version':version} for name,version in _julia.KOMA_PACKAGES.items()},
+            'KomaInterface':{'version':_julia.INTERFACE_VERSION,'revision':_julia.DEFAULT_BRANCH},'CUDA':{'version':'6.4.2'}}
+    assert _julia.matching_dependencies(deps,cpu=True) and not _julia.matching_dependencies(deps,cpu=False)
+    assert not _julia.matching_dependencies({**deps,'KomaMRICore':{'version':'0.14.1'}},cpu=True)
 
 
 def test_matching_install_does_not_run_package_manager_or_change_files(tmp_path):
     manifest = tmp_path/'Manifest.toml'
     manifest.write_text('preserved')
-    deps={'KomaMRI':{'version':'0.10.4'},'KomaInterface':{'version':'0.1.6','revision':_julia.DEFAULT_BRANCH}}
+    deps={**{name:{'version':version} for name,version in _julia.KOMA_PACKAGES.items()},
+          'KomaInterface':{'version':_julia.INTERFACE_VERSION,'revision':_julia.DEFAULT_BRANCH}}
     with mock.patch.object(_julia,'query_dependencies',return_value=deps), \
          mock.patch.object(_julia.subprocess,'run',side_effect=AssertionError('package mutation')):
         assert _julia.install_julia_deps(tmp_path,cpu=True)==0
@@ -50,7 +69,7 @@ def test_warmup_package_is_written_for_the_installation_type(tmp_path,cpu):
     assert _julia.warmup_status(tmp_path,DEPS)==('ok','')
 
 
-DEPS={'Julia':{'version':'1.12.6'},'KomaMRI':{'version':'0.10.4'},'KomaInterface':{'version':'0.1.6'},'CUDA':{'version':'6.2.0'}}
+DEPS={'Julia':{'version':'1.12.6'},'KomaMRI':{'version':'0.15.0'},'KomaInterface':{'version':'0.2.1'},'CUDA':{'version':'6.2.0'}}
 
 
 def test_warmup_status_reports_missing_and_stale(tmp_path):

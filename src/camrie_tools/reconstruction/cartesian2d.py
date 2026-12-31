@@ -24,6 +24,9 @@ K_NOISE = 1e-6
 # ky (within a profile) and kz are constant by definition of a Cartesian 2D acquisition. They may differ only by floating-point
 # noise of the backend, which is a fraction K_NOISE of the ky step (measured on the validated sequences: <= 1e-8 of the step).
 # Nonuniform sampling retains its point-spread effects in the Fourier adjoint.
+KZ_TOLERANCE = 0.05
+# kz: the slice gradients of a 2D sequence are balanced up to the raster of their samples. The rest is far below one line
+# (through-slice encoding steps by at least 1/(slab thickness)) and only adds a constant phase across the slice.
 # A density threshold cannot guarantee relative image error for arbitrary complex signals.
 
 
@@ -87,6 +90,14 @@ def _use(label) -> str:
     return str(label).rsplit(".", 1)[-1]
 
 
+def _refocusing_in_block(event: dict, before: bool) -> bool:
+    """Whether the block of a readout also has a refocusing pulse, before (or after) that readout."""
+    rf, adc = event.get("rf"), event["adc"]
+    if not rf or _use(rf["use"]) != "Refocusing":
+        return False
+    return (rf.get("delay", 0.0) < adc.get("delay", 0.0)) == before
+
+
 def check_event_structure(events: List[dict]) -> Dict[str, object]:
     """Acquisition structure from the events of the simulated sequence (RF ``use`` labels as the backend reports them).
 
@@ -122,6 +133,8 @@ def check_event_structure(events: List[dict]) -> Dict[str, object]:
             # amplitudes/phases and trajectory; never normalize or infer RF purpose from flip angle.
             preceding = [start] + group[:-1]
             refocused = all(any(labels[j] and labels[j][0] == "Refocusing" for j in range(a + 1, b))
+                            or _refocusing_in_block(events[b], before=True)
+                            or (a != start and _refocusing_in_block(events[a], before=False))
                             for a, b in zip(preceding, group))
             if not refocused:
                 raise _unsupported("multiple readouts per excitation",
@@ -142,7 +155,7 @@ def _line_structure(k: np.ndarray):
         raise _unsupported("duplicate ky lines", "more than one profile per ky line")
     if np.abs(k[:, :, 1] - ky_profile[:, None]).max() > K_NOISE * dky:
         raise _unsupported("non-Cartesian", "ky is not constant within a profile")
-    if np.ptp(k[:, :, 2]) > K_NOISE * dky:
+    if np.ptp(k[:, :, 2]) > KZ_TOLERANCE * dky:
         raise _unsupported("3D", "kz is not constant over the acquisition (through-slice encoding or readout)")
     if n_profiles > 1 and np.any(np.diff(ky_sorted) <= K_NOISE * dky):
         raise _unsupported("duplicate ky lines", "more than one profile per ky line")
@@ -190,7 +203,7 @@ def assemble_cartesian(signal, k) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     return K, KX, ky
 
 
-def check_supported(events: List[dict], k, matrix: Tuple[int, int]) -> Dict[str, object]:
+def check_supported(events: List[dict], k, matrix: Tuple[int, int], acquired_lines: int = None) -> Dict[str, object]:
     """Reject what this module cannot reconstruct; return the structure findings for ``sequence_report.json``.
 
     ``k[profile, sample, 3]`` is the backend trajectory, ``matrix`` = (Ny, Nx). Checks the event structure, the count
@@ -202,9 +215,10 @@ def check_supported(events: List[dict], k, matrix: Tuple[int, int]) -> Dict[str,
     ny, nx = matrix
     found = check_event_structure(events)
     n_profiles, n_samples = k.shape[:2]
-    if n_profiles != ny or n_samples < nx:
+    lines = ny if acquired_lines is None else acquired_lines
+    if n_profiles != lines or n_samples < nx:
         raise ReconstructionError(
-            f"the acquisition has {n_profiles} profiles of {n_samples} samples; the matrix {ny} x {nx} needs {ny} profiles "
+            f"the acquisition has {n_profiles} profiles of {n_samples} samples; the matrix {ny} x {nx} needs {lines} profiles "
             f"with at least {nx} readout samples")
     found["sample_count_ratio"] = n_samples / float(nx)
     _, order, _, ky_defect = _line_structure(k)
@@ -224,19 +238,22 @@ def _window(n: int, kind: str) -> np.ndarray:
     return np.hamming(n) if kind == "hamming" else np.ones(n)
 
 
-def reconstruct(signal, k, matrix: Tuple[int, int], spacing_m: Tuple[float, float], filter: str = "hamming") -> ReconResult:
+def reconstruct(signal, k, matrix: Tuple[int, int], spacing_m: Tuple[float, float], filter: str = "hamming",
+                acquired_lines: int = None) -> ReconResult:
     """Complex image ``[Ny, Nx]`` of one slice from ``signal[profile, sample]`` and the trajectory ``k``.
 
     ``filter`` is ``hamming`` (a separable window over the sorted samples, as in design R15.6) or ``none``. ``spacing_m`` =
-    (dx, dy) in m.
+    (dx, dy) in m. ``acquired_lines`` is the number of profiles of a scan that skips lines (default: Ny); the image then
+    contains the aliased copies.
     """
     if filter not in ("hamming", "none"):
         raise ReconstructionError(f"unknown filter {filter!r}; use 'hamming' or 'none'")
     _validate_grid(matrix, spacing_m)
     ny, nx = matrix
     K, KX, ky = assemble_cartesian(signal, k)
-    if K.shape[0] != ny or K.shape[1] < nx:
-        raise ReconstructionError(f"sample count: matrix {matrix} requires {ny} profiles of at least {nx} samples; got {K.shape}")
+    lines = ny if acquired_lines is None else acquired_lines
+    if K.shape[0] != lines or K.shape[1] < nx:
+        raise ReconstructionError(f"sample count: matrix {matrix} requires {lines} profiles of at least {nx} samples; got {K.shape}")
     windowed = K * _window(K.shape[0], filter)[:, None] * _window(K.shape[1], filter)[None, :]
     image = exact_dft_lines(windowed, KX, ky, nx, ny, spacing_m[0], spacing_m[1])
     return ReconResult(image, K, KX, ky)
@@ -244,7 +261,7 @@ def reconstruct(signal, k, matrix: Tuple[int, int], spacing_m: Tuple[float, floa
 
 def reconstruct_without_readout_oversampling(
         signal, k, matrix: Tuple[int, int], spacing_m: Tuple[float, float],
-        filter: str = "hamming") -> Tuple[ReconResult, Dict[str, object]]:
+        filter: str = "hamming", acquired_lines: int = None) -> Tuple[ReconResult, Dict[str, object]]:
     """Remove uniform readout oversampling before reconstructing the nominal image grid."""
     ny, nx = matrix
     acquired, acquired_kx, ky = assemble_cartesian(signal, k)
@@ -254,11 +271,11 @@ def reconstruct_without_readout_oversampling(
         status["image_note"] = (
             "The requested spatial crop was not applied; reconstruction used the native trajectory on the nominal grid."
         )
-        return reconstruct(signal, k, matrix, spacing_m, filter), status
+        return reconstruct(signal, k, matrix, spacing_m, filter, acquired_lines), status
 
-    processed_k = np.zeros((ny, nx, 3), dtype=np.float64)
+    processed_k = np.zeros((ky.size, nx, 3), dtype=np.float64)
     processed_k[:, :, 0] = processed_kx
     processed_k[:, :, 1] = ky[:, None]
     processed_k[:, :, 2] = float(np.mean(np.asarray(k, dtype=np.float64)[:, :, 2]))
     status["image_note"] = "Reconstruction used spatially cropped and re-encoded readout k-space."
-    return reconstruct(processed, processed_k, matrix, spacing_m, filter), status
+    return reconstruct(processed, processed_k, matrix, spacing_m, filter, acquired_lines), status

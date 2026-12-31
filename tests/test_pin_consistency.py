@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-EXPECTED_PIN = "778cee8db4b67cb55d6c337627fb9e6d1ec1912e"
+EXPECTED_PIN = "af1084802c5a4afab3cae14ee8e15f23b6b9a3a6"
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -74,7 +74,8 @@ def test_dockerfile_pin(name: str) -> None:
     text = path.read_text(encoding="utf-8").replace("\\\r\n", " ").replace("\\\n", " ")
     assert 'camrie-install-julia' in text
     assert '--branch' not in text
-    assert 'ARG CAMRIE_TOOLS_REF=v2.0.0' in text
+    refs = set(re.findall(r'^ARG CAMRIE_TOOLS_REF=(\S+)', text, re.M))
+    assert len(refs) == 1 and re.fullmatch(r'[0-9a-f]{40}|v\d+\.\d+\.\d+', refs.pop()), 'one exact commit or release tag'
     assert "camrie_tools.__version__ == '2.0.0'" in text
     # The pinned v2 package owns its backend pin; the consumer cannot override it.
     test_installer_default_pin()

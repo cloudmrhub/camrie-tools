@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from camrie_tools import slice_layout
 from camrie_tools.errors import SequenceError
 
 QUANTITIES = (
@@ -182,6 +183,21 @@ def _finish(values: Dict[str, Any], sources: Dict[str, str]) -> Dict[str, Any]:
     return out
 
 
+def _apply_layout(layout: Dict[str, Any], values: Dict[str, Any], sources: Dict[str, str], hint: str = "") -> Dict[str, Any]:
+    """Lines per slice and slice stack of the sequence; its inconsistencies are listed in ``problems``, not repaired."""
+    phase_fov = (values.get("fov_mm") or [None, None])[1]
+    layout["problems"] += slice_layout.line_problems(layout, phase_fov)
+    if layout["problems"] and hint:
+        layout["problems"].append(hint)
+    factor, lines = slice_layout.acceleration(layout, phase_fov)
+    layout["acceleration"] = factor
+    if layout["profiles_per_slice"] and "nP" not in values:
+        values["nP"] = lines or layout["profiles_per_slice"][0]
+        sources["nP"] = "derived"           # the phase-encoding lines of one slice
+    layout["ky_per_m"] = None               # only needed above
+    return layout
+
+
 def _fov_from_definition(fov) -> Tuple[Optional[List[float]], Optional[float]]:
     """(``[FOVr, FOVp]`` in mm, third element in mm) from a Pulseq FOV definition in metres."""
     try:
@@ -236,13 +252,13 @@ def _uniform_plateau(steps: np.ndarray, median: float):
 
 
 def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[float]],
-                             explicit_nx: Optional[int]):
+                             explicit_nx: Optional[int], imaging_samples: Optional[int] = None):
     """Infer readout encoding only from a uniform Cartesian ADC trajectory and explicit nominal FOV."""
     if fov_mm is None or len(fov_mm) != 2 or not fov_mm[0] > 0:
         return _readout_analysis("not_attempted", "A positive nominal readout FOV is not encoded."), None, None
     if not adc_samples or any(samples < 2 for samples in adc_samples):
         return _readout_analysis("not_attempted", "At least two ADC samples per profile are required."), None, None
-    if len(set(adc_samples)) != 1:
+    if imaging_samples is None and len(set(adc_samples)) != 1:
         return _readout_analysis("incompatible", "ADC profiles have different sample counts."), None, None
 
     try:
@@ -268,7 +284,9 @@ def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[
         return _readout_analysis("unavailable", f"Could not calculate the ADC trajectory: {exc}"), None, None
 
     offsets = np.cumsum([0, *adc_samples])
-    profiles = [k_adc[:, offsets[index]:offsets[index + 1]] for index in range(len(adc_samples))]
+    profiles = [k_adc[:, offsets[index]:offsets[index + 1]] for index in range(len(adc_samples))
+                if imaging_samples is None or adc_samples[index] == imaging_samples]
+    imaging_samples = imaging_samples or adc_samples[0]
     readout_steps = []
     for profile in profiles:
         delta_kx = np.diff(profile[0])
@@ -297,7 +315,7 @@ def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[
         max_cross_axis_step = float(np.max(np.abs(cross_axis_steps - reference)))
     acquired_fov_mm = 1e3 / median_dkx
     oversampling = (acquired_fov_mm / fov_mm[0])
-    estimated_nx = adc_samples[0] / oversampling
+    estimated_nx = imaging_samples / oversampling
     nearest_nx = int(round(estimated_nx))
     matrix_tolerance = max(0.01, _NOMINAL_MATRIX_RTOL * nearest_nx)
     analysis = _readout_analysis("incompatible", "")
@@ -334,7 +352,7 @@ def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[
     if abs(oversampling - 1.0) <= _OVERSAMPLING_UNITY_RTOL:
         # The readout covers the nominal FOV once. Gradient amplitudes and dwell times are rounded to their rasters, so
         # the measured FOV can differ from the nominal one by a fraction of a percent without any oversampling.
-        nominal_nx, inferred_oversampling = adc_samples[0], 1.0
+        nominal_nx, inferred_oversampling = imaging_samples, 1.0
         note = f"The readout covers the nominal FOV once (measured {oversampling:.6g}x), so Nx equals the ADC samples."
     else:
         if oversampling < 1.0:
@@ -348,7 +366,7 @@ def _infer_cartesian_readout(seq, adc_samples: List[int], fov_mm: Optional[List[
                 f"{matrix_tolerance:g} samples."
             )
             return analysis, None, float(oversampling)
-        nominal_nx, inferred_oversampling = nearest_nx, adc_samples[0] / nearest_nx
+        nominal_nx, inferred_oversampling = nearest_nx, imaging_samples / nearest_nx
         note = "Uniform Cartesian ADC spacing and nominal FOV agree within tolerance."
     if explicit_nx is not None and abs(nominal_nx - explicit_nx) > max(0.01, _NOMINAL_MATRIX_RTOL * explicit_nx):
         analysis["status"] = "explicit_matrix_disagreement"
@@ -442,9 +460,11 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
         start = 0.0
         adc_samples: List[int] = []
         adc_centers: List[float] = []
+        track = slice_layout.Track()
         rfs: List[Tuple[float, float, str]] = []     # (center time s, flip angle deg, declared use)
         for index in order:
             block = seq.get_block(index)
+            slice_layout.add_pulseq_block(track, block, start)
             rf = getattr(block, "rf", None)
             if rf is not None:
                 centre = start + float(getattr(rf, "delay", 0.0)) + float(getattr(rf, "center", 0.0))
@@ -465,10 +485,9 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
         "not_attempted", "Explicit readout oversampling is available or physical inference is unnecessary."
     )
     requested = values.get("readout_os_requested")
+    layout = _apply_layout(track.layout(), values, sources)
     if adc_samples:
-        values["nF_raw"] = int(max(adc_samples))
-        values["nP"] = len(adc_samples)
-        sources["nP"] = "derived"           # the number of ADC events (phase-encoding lines)
+        values["nF_raw"] = layout["imaging_samples"]
         values["n_adc"] = int(sum(adc_samples))
         sources["n_adc"] = "derived"
         if "nF" not in values and requested:
@@ -478,7 +497,8 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
                 sources["nF"] = "derived"
         if requested is None and values.get("fov_mm") is not None:
             readout_analysis, inferred_nx, inferred_oversampling = _infer_cartesian_readout(
-                seq, adc_samples, values["fov_mm"], values.get("nF")
+                seq, adc_samples, values["fov_mm"], values.get("nF"),
+                layout["imaging_samples"] if layout["calibration_profiles"] else None
             )
             if inferred_oversampling is not None:
                 values["oversampling"] = inferred_oversampling
@@ -507,6 +527,7 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
             sources["te_s"] = "derived"
     result = _finish(values, sources)
     result["readout_analysis"] = readout_analysis
+    result["slice_layout"] = layout
     return result
 
 
@@ -538,11 +559,15 @@ def _mtrk_encoding(path: str) -> Dict[str, Any]:
     if isinstance(requested_os, numbers.Number) and not isinstance(requested_os, bool) and float(requested_os) >= 1:
         values["readout_os_requested"] = float(requested_os)
         sources["readout_os_requested"] = "file"
-    # The pinned backend uses adc.samples as written; settings.readout_os is reported
-    # as requested metadata but does not imply additional simulated measurements.
+    # KomaInterface acquires adc.samples * settings.readout_os samples within the duration of the readout, as the scanner.
+    applied_os = settings.get("readout_os", 1)
+    applied_os = int(applied_os) if isinstance(applied_os, numbers.Number) and applied_os >= 1 else 1
     pelines = _mtrk_ci_get(info, _MTRK_PELINE_KEYS, None)
     if isinstance(pelines, numbers.Number) and not isinstance(pelines, bool) and int(pelines) > 0:
         values["nP"] = int(pelines)
+        in_fov = _mtrk_ci_get(settings, ("pe_lines_fov",), None)       # the other lines are phase oversampling
+        if values.get("fov_mm") and isinstance(in_fov, numbers.Number) and not isinstance(in_fov, bool) and in_fov > 0:
+            values["fov_mm"] = [values["fov_mm"][0], values["fov_mm"][1] * int(pelines) / float(in_fov)]
     freq = _mtrk_ci_get(info, _MTRK_FREQ_KEYS, None)
     if isinstance(freq, numbers.Number) and not isinstance(freq, bool) and int(freq) > 0:
         values["nF"] = int(freq)
@@ -552,13 +577,32 @@ def _mtrk_encoding(path: str) -> Dict[str, Any]:
         if isinstance(samples, numbers.Number) and not isinstance(samples, bool) and int(samples) > 0:
             values["nF"] = int(samples)
     if values.get("nF"):
-        values["nF_raw"] = values["nF"]
-        values["oversampling"] = 1
-        values["readout_os_effective"] = 1.0
+        values["nF_raw"] = values["nF"] * applied_os
+        values["oversampling"] = applied_os
+        values["readout_os_effective"] = float(applied_os)
         sources["oversampling"] = "backend"
         sources["readout_os_effective"] = "backend"
         if values.get("nP"):
             values["n_adc"] = values["nP"] * values["nF_raw"]
+            sources["n_adc"] = "derived"
+    try:
+        player = slice_layout.MtrkPlayer(seq)
+        track = player.play()
+    except (KeyError, TypeError, ValueError, IndexError, SyntaxError, ZeroDivisionError, OverflowError):
+        layout = None                                    # the backend reports what it cannot play
+    else:
+        ambiguous = slice_layout.int_equations(seq)
+        layout = _apply_layout(track.layout(), values, sources, hint=(
+            f"int() rounds to the nearest integer on the scanner but truncates in the Pulseq converter; it is applied to a "
+            f"fraction in {len(ambiguous)} equation(s), e.g. {ambiguous[0]!r}. floor() gives the same result in both"
+            if ambiguous else ""))
+        if player.timing_problems:
+            layout["problems"].append("TR or TE is too short for its events: " + "; ".join(player.timing_problems[:4]))
+        if track.readouts:
+            if "nF" not in values or layout["calibration_profiles"]:
+                values["nF"] = layout["imaging_samples"]
+            values["nF_raw"] = values["nF"] * applied_os
+            values["n_adc"] = sum(n for _, n in track.readouts) * applied_os
             sources["n_adc"] = "derived"
     thickness = _mtrk_ci_get(info, _MTRK_ST_KEYS, None)
     if thickness is None:
@@ -580,6 +624,7 @@ def _mtrk_encoding(path: str) -> Dict[str, Any]:
         **_readout_analysis("not_applicable", "MTRK readout behavior is reported from the pinned backend."),
         "method": "MTRK/backend metadata",
     }
+    result["slice_layout"] = layout
     return result
 
 
@@ -626,7 +671,7 @@ def _rf_is_refocusing(rf) -> bool:
 
 
 @functools.lru_cache(maxsize=16)
-def _k_extent_cached(path: str, mtime_ns: int, size: int) -> Tuple[float, float, float]:
+def _pulseq_moments(path: str, mtime_ns: int, size: int) -> Tuple[List[float], Optional[Dict[str, Any]]]:
     import pypulseq as pp
 
     seq = pp.Sequence()
@@ -635,33 +680,50 @@ def _k_extent_cached(path: str, mtime_ns: int, size: int) -> Tuple[float, float,
         seq.read(path)
     k = np.zeros(3)
     extent = np.zeros(3)
+    time, excitation, imaging = 0.0, None, []                  # excitation: [time (s), frequency offset (Hz), has a readout]
     for index in sorted(seq.block_events):
         block = seq.get_block(index)
         area = np.array([_gradient_area(getattr(block, name, None)) for name in ("gx", "gy", "gz")])
         rf = getattr(block, "rf", None)
+        start, time = time, time + float(seq.block_durations[index])
         if rf is None:
             k = k + area
         elif _rf_is_refocusing(rf):
             k = -k                       # the slice-select lobes of a refocusing pulse cancel about its center
         else:
+            if excitation is not None and excitation[2]:
+                imaging.append((excitation[0], excitation[1], k + area / 2.0))
+            excitation = [start, float(rf.freq_offset), False]
             k = area / 2.0               # excitation: the phase restarts at the pulse center
+        if excitation is not None and getattr(block, "adc", None) is not None:
+            excitation[2] = True
         extent = np.maximum(extent, np.abs(k))
-    return tuple(float(v) for v in extent)
+    if excitation is not None and excitation[2]:
+        imaging.append((excitation[0], excitation[1], np.zeros(3)))
+    return [float(v) for v in extent], slice_layout.repetition_moment(imaging)
 
 
 def sequence_k_extent(seq_path) -> List[float]:
-    """Largest |k| (1/m) the isochromat phase reaches along each acquisition axis (readout, phase, slice).
+    """Largest |k| (1/m) the isochromat phase reaches along each acquisition axis (see ``sequence_moments``)."""
+    return sequence_moments(seq_path)[0]
+
+
+def sequence_moments(seq_path) -> Tuple[List[float], Optional[Dict[str, Any]]]:
+    """Largest |k| (1/m) along each acquisition axis (readout, phase, slice), and what one repetition leaves on the
+    isochromats: ``{"interval_ms", "moment_per_m"}``, or None when the sequence does not repeat one slice.
 
     The effective trajectory over the whole sequence is followed, not only the ADC samples: it restarts at every
     excitation, changes sign at every refocusing pulse, and includes the prephasers, rephasers and spoilers. Isochromat
-    lattices must resolve this extent. Only Pulseq (.seq) files are supported; SequenceError otherwise.
+    lattices must resolve this extent.
     """
     path = os.fspath(seq_path)
-    if sequence_format(path) != "pulseq":
-        raise SequenceError(f"{path}: the gradient moments needed by spacing 'auto' can only be read from a Pulseq (.seq) file")
-    stat = os.stat(path)
+    kind = sequence_format(path)
     try:
-        return list(_k_extent_cached(path, stat.st_mtime_ns, stat.st_size))
+        if kind != "pulseq":
+            with open(path, "r", encoding="utf-8") as handle:
+                return slice_layout.mtrk_moments(json.load(handle))
+        stat = os.stat(path)
+        return copy.deepcopy(_pulseq_moments(path, stat.st_mtime_ns, stat.st_size))
     except Exception as exc:  # noqa: BLE001 - pypulseq raises many types
         raise SequenceError(f"{path}: cannot compute the gradient moments: {exc}") from exc
 

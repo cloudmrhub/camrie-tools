@@ -12,6 +12,8 @@ from typing import Any, Dict, Sequence
 
 import numpy as np
 
+from camrie_tools.geometry import replace_file
+
 
 def generate(
     output: Path,
@@ -147,7 +149,7 @@ def generate(
         }
         (temporary / names[3]).write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
         for name, destination in zip(names, destinations):
-            os.replace(temporary / name, destination)
+            replace_file(temporary / name, destination)
     finally:
         shutil.rmtree(temporary)
     return metadata

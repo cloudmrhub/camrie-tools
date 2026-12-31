@@ -13,16 +13,21 @@ import time
 from camrie_tools.simulation import resolve_julia_backend
 
 DEFAULT_REPOSITORY_URL = 'https://github.com/cloudmrhub/KomaInterface.jl.git'
-DEFAULT_BRANCH = '778cee8db4b67cb55d6c337627fb9e6d1ec1912e'  # immutable commit; historical constant name
-KOMA_VERSION = '0.10.4'
-INTERFACE_VERSION = '0.1.6'
+DEFAULT_BRANCH = 'af1084802c5a4afab3cae14ee8e15f23b6b9a3a6'  # immutable commit; historical constant name
+KOMA_VERSION = '0.15.0'
+INTERFACE_VERSION = '0.2.1'
+# The versions the simulations were checked with; KomaMRI alone would accept newer ones.
+KOMA_PACKAGES = {'KomaMRI':KOMA_VERSION,'KomaMRIBase':'0.15.2','KomaMRICore':'0.14.0','KomaMRIFiles':'0.12.0','KomaMRIPlots':'0.14.1'}
+CUDA_VERSION = '6.2.0'
+# KomaMRI's own precompile workload can crash the installation; CamrieWarmup replaces it.
+NO_WORKLOAD = ('KomaMRI','KomaMRICore')
 DEFAULT_PROJECT_DIR = Path.home()/'.camrie'/'julia'
 WARMUP_PACKAGE = 'CamrieWarmup'
 
 QUERY = '''import Pkg
 println("CAMRIE_JULIA|", VERSION)
 for (_, d) in Pkg.dependencies()
-    if d.name in ("KomaMRI", "KomaInterface", "CUDA")
+    if d.name in ("KomaMRI", "KomaMRIBase", "KomaMRICore", "KomaMRIFiles", "KomaMRIPlots", "KomaInterface", "CUDA")
         println("CAMRIE_DEP|", d.name, "|", d.version, "|", d.git_revision, "|", d.source)
     end
 end
@@ -47,22 +52,32 @@ def query_dependencies(project_dir=None, env=None):
 
 
 def matching_dependencies(deps, cpu=True):
-    return (deps.get('KomaMRI',{}).get('version') == KOMA_VERSION and
+    return (all(deps.get(name,{}).get('version') == version for name,version in KOMA_PACKAGES.items()) and
             deps.get('KomaInterface',{}).get('version') == INTERFACE_VERSION and
             deps.get('KomaInterface',{}).get('revision') == DEFAULT_BRANCH and
-            (cpu or 'CUDA' in deps))
+            (cpu or deps.get('CUDA',{}).get('version') == CUDA_VERSION))
 
 
 def build_julia_command(project_dir=None, cpu=False):
     backend = resolve_julia_backend()
     project = Path(project_dir or backend.project).expanduser().resolve()
-    specs = [f'Pkg.PackageSpec(name="KomaMRI", version="{KOMA_VERSION}")',
+    versions = {**KOMA_PACKAGES, **({} if cpu else {'CUDA':CUDA_VERSION})}
+    specs = [*(f'Pkg.PackageSpec(name="{name}", version="{version}")' for name,version in versions.items()),
              f'Pkg.PackageSpec(url="{DEFAULT_REPOSITORY_URL}", rev="{DEFAULT_BRANCH}")']
     expression = '; '.join(['import Pkg', f'Pkg.activate({json.dumps(str(project))})',
         'Pkg.add(['+', '.join(specs)+'])',
-        *([] if cpu else ['Pkg.add("CUDA")']),
         'Pkg.instantiate()', 'Pkg.precompile()'])
     return [backend.executable,f'--project={project}','--startup-file=no','-e',expression]
+
+
+def disable_workloads(project):
+    """Switch KomaMRI's precompile workload off in ``LocalPreferences.toml``; settings which are there are kept."""
+    path = Path(project)/'LocalPreferences.toml'
+    text = path.read_text(encoding='utf-8') if path.is_file() else ''
+    missing = [name for name in NO_WORKLOAD if f'[{name}]' not in text]
+    if missing:
+        text += ('\n' if text and not text.endswith('\n') else '')+''.join(f'[{name}]\nprecompile_workload = false\n' for name in missing)
+        path.write_text(text,encoding='utf-8',newline='\n')
 
 
 def build_warmup_command(project, package_dir):
@@ -204,6 +219,7 @@ def install_julia_deps(project_dir=None, install_dir=None, cpu=False, warmup=Fal
             print('no installation needed')
         else:
             project.mkdir(parents=True,exist_ok=True)
+            disable_workloads(project)
             completed = subprocess.run(build_julia_command(project,cpu),env=env,check=False)
             if completed.returncode:
                 raise RuntimeError(f'KomaMRI/KomaInterface installation failed (exit {completed.returncode})')

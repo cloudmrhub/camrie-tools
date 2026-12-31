@@ -85,6 +85,9 @@ end
 function block_events(seq)
     t0 = Koma.get_block_start_times(seq)
     events = Any[]
+    pulses = [i for i in 1:length(seq.DUR) if Koma.is_RF_on(seq.RF[1, i])]
+    centers = [t0[i] + seq.RF[1, i].delay + seq.RF[1, i].center for i in pulses]
+    slice_gradient = isempty(pulses) ? Dict{Int,Float64}() : Dict(zip(pulses, Float64.(Koma.KomaMRIBase.get_grads(seq, centers)[3])))
     for i in 1:length(seq.DUR)
         gr = [Dict("peak_T_per_m" => peak_abs(seq.GR[c, i].A), "duration_s" => Float64(Koma.dur(seq.GR[c, i]) - seq.GR[c, i].delay),
                    "delay" => Float64(seq.GR[c, i].delay), "area_T_s_per_m" => gradient_area(seq.GR[c, i])) for c in 1:3]
@@ -95,6 +98,7 @@ function block_events(seq)
             "rf" => Koma.is_RF_on(rf) ? Dict("peak_T" => peak_abs(rf.A), "duration_s" => Float64(Koma.dur(rf) - rf.delay),
                                               "delay" => Float64(rf.delay), "center" => Float64(rf.center),
                                               "use" => string(typeof(rf.use)), "flip_deg" => Float64(Koma.KomaMRIBase.get_flip_angle(rf)),
+                                              "slice_gradient_T_per_m" => slice_gradient[i],
                                               "freq_offset_Hz" => Float64(sum(rf.Δf) / length(rf.Δf))) : nothing,
             "adc" => Koma.is_ADC_on(adc) ? Dict("N" => Int(adc.N), "T" => Float64(adc.T), "delay" => Float64(adc.delay),
                                                  "phase" => Float64(adc.ϕ)) : nothing))
@@ -153,7 +157,8 @@ function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64
     sim_params = Koma.KomaMRICore.default_sim_params()
     sim_params["gpu"] = GPU
     sim_params["Nthreads"] = GPU ? 1 : Threads.nthreads()
-    scanner = Koma.Scanner(; B0)
+    # KomaMRI 0.15 keeps the field strength in the hardware limits
+    scanner = isdefined(Koma, :HardwareLimits) ? Koma.Scanner(limits = Koma.HardwareLimits(; B0)) : Koma.Scanner(; B0)
 
     batch = JSON.parsefile(batch_file)
     n_entries = length(batch)

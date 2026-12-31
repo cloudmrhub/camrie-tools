@@ -44,6 +44,8 @@ def test_real_spin_echo_trajectory_units_polarity_refocusing_and_voxels(spin_ech
 def test_real_receiver_phase_is_applied_exactly_once(tmp_path):
     # One on-resonance point, one hard excitation, no gradients, known ADC phases.
     # Unlike the trajectory fit, this analytic test has no fitted phase factors.
+    # Each readout has the phase as written, once; its sign is that of the rotation sense of the backend (KomaMRI turns
+    # the other way than Pulseq), which must be the same for pulses and readouts: see the next test.
     phases = np.array([0., .37, 1.13])
     seq = pp.Sequence()
     seq.add_block(pp.make_block_pulse(flip_angle=np.pi/2, duration=1e-3, use='excitation'))
@@ -56,7 +58,8 @@ def test_real_receiver_phase_is_applied_exactly_once(tmp_path):
     result = simulation.run_slice_batch(path, [phantom], [str(tmp_path/'sim')], n_threads=1)
     signal = result.kspace[0]
     assert signal.shape == (3,8) and np.abs(signal[0,0]) > .99
-    expected = np.broadcast_to(np.exp(-1j*phases[:,None]), signal.shape)
+    sense = np.sign(np.angle(signal[1,0]/signal[0,0]))
+    expected = np.broadcast_to(np.exp(1j*sense*phases[:,None]), signal.shape)
     np.testing.assert_allclose(signal/signal[0,0], expected, rtol=2e-5, atol=2e-5)
     with np.load(result.trajectory_path) as data:
         np.testing.assert_allclose(data['phase_compensation'].reshape(signal.shape), expected, atol=1e-7)
@@ -64,3 +67,18 @@ def test_real_receiver_phase_is_applied_exactly_once(tmp_path):
     (tmp_path/'receiver_validation.json').write_text(json.dumps({
         'phases_rad': phases.tolist(), 'max_complex_error': float(np.max(abs(signal/signal[0,0]-expected))),
         'versions': result.report['koma_versions'], 'receiver_phase_applications': 1}, indent=2))
+
+
+def test_pulse_and_receiver_phases_have_the_same_sense(tmp_path):
+    """A readout with the phase of its excitation gives the signal of phase 0 (RF spoiling depends on it)."""
+    phantom = simulation.save_phantom_hdf5({'x':[0.], 'y':[0.], 'z':[0.], 'rho':[1.],
+                                            't1':[1e6], 't2':[1e6], 'dw':[0.]}, str(tmp_path/'point.h5'))
+    signals = []
+    for n, phase in enumerate((0., .9)):
+        seq = pp.Sequence()
+        seq.add_block(pp.make_block_pulse(flip_angle=np.pi/2, duration=1e-3, phase_offset=phase, use='excitation'))
+        seq.add_block(pp.make_adc(num_samples=8, duration=8e-4, phase_offset=phase))
+        path = tmp_path/f'phase_{n}.seq'
+        seq.write(str(path))
+        signals.append(simulation.run_slice_batch(path, [phantom], [str(tmp_path/f'sim_{n}')], n_threads=1).kspace[0])
+    np.testing.assert_allclose(signals[1], signals[0], atol=2e-5)

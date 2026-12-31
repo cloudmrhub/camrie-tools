@@ -332,6 +332,8 @@ CUDA 6.2.0, in `~\.camrie\julia` and in the default env `~\.julia\environments\v
 | R18.13 class | `~\.camrie\julia`: symbolic → immutable reference to the identical source and graph (tree unchanged). Dockerfiles: source changes from v0.2.0 to 778cee8d (verified equivalent in 1.10 except `rescale_fov!`, D14). |
 | Not changed | Default env `~\.julia\environments\v1.12` (v1 pipeline keeps using it until v2 `simulation.py` passes `--project`; transitional, D18). |
 
+**New pin (2026-12-31).** KomaInterface 0.2.1, commit `af1084802c5a4afab3cae14ee8e15f23b6b9a3a6` (tree `7515702c…`, branch `dev-v2`, built on the `mtrkcorr` branch of the sequence developer); KomaMRI 0.15.0, KomaMRIBase 0.15.2, KomaMRICore 0.14.0, KomaMRIFiles 0.12.0, KomaMRIPlots 0.14.1, CUDA 6.2.0. The installer sets all of them in one step and switches off KomaMRI's precompile workload, which can crash the installation. The app images pin camrie-tools by commit and take the backend from it.
+
 ## 11. Legacy_Parameter table — v2
 
 Matching is case-insensitive at any nesting level of API, YAML and CLI-derived input. Every match is rejected with an

@@ -28,6 +28,7 @@ from camrie_tools import geometry as geometry_module
 from camrie_tools import isochromats as isochromats_module
 from camrie_tools import progress
 from camrie_tools import sampling_diagnostics as sampling_diagnostics_module
+from camrie_tools import slice_layout
 from camrie_tools.body_model import BodyModel
 from camrie_tools.configuration import (  # noqa: F401  (re-exported public API)
     LEGACY_PARAMETERS,
@@ -48,7 +49,7 @@ from camrie_tools.reconstruction import raw as raw_data
 from camrie_tools.reconstruction.readout import analyze_readout, remove_readout_oversampling
 from camrie_tools.sequence import (  # noqa: F401  (read_sequence_params is re-exported public API)
     read_sequence_params,
-    sequence_k_extent,
+    sequence_moments,
     sequence_report,
     sequence_sha256,
 )
@@ -84,9 +85,18 @@ def _prepare_slice(k: int) -> dict:
         if len(iso) == 0:
             return {"k": k, "path": None, "sampling": sampling, "message": None}
         phantom = isochromats_module.write_phantom_arrays(iso)
-        phantom["name"] = f"slice_{k}"
-        path = save_phantom_hdf5(phantom, os.path.join(c["work"], f"phantom_{k:03d}.h5"))
-        return {"k": k, "path": path, "sampling": sampling,
+        # the sequence excites this slice where its frequency offset points
+        phantom["z"] = phantom["z"] + c["slice_offsets_mm"][k] * 1e-3
+        paths = []
+        for band, (low, high) in enumerate(c["bands_m"]):
+            keep = slice(None) if low is None else (phantom["y"] >= low) & (phantom["y"] < high)
+            part = {name: values[keep] for name, values in phantom.items()}
+            if not part["x"].size:
+                continue
+            part["name"] = f"slice_{k}" if low is None else f"slice_{k}_band_{band}"
+            suffix = "" if low is None else f"_{band:02d}"
+            paths.append((band, save_phantom_hdf5(part, os.path.join(c["work"], f"phantom_{k:03d}{suffix}.h5"))))
+        return {"k": k, "path": paths, "sampling": sampling,
                 "message": f"  slice {k}: {len(iso)} isochromats, total volume {iso.weight_mm3.sum():.6g} mm^3"}
     except MemoryError:
         return {"k": k, "path": _OUT_OF_MEMORY, "sampling": None, "message": None}
@@ -108,7 +118,7 @@ def run_pipeline(
     *, rho_path=None, t1_path=None, t2_path=None, sequence_file=None, output_dir=None,
     delta_w_path=None, units=None, b0=3.0, affine=None, isocenter_mm=None, slice_normal=None,
     rotation_deg=None, translation_mm=None, num_slices=1, slice_gap_mm=0.0,
-    isochromat_reference="sequence", isochromat_method="regular", method_parameters=None,
+    isochromat_reference="sequence", isochromat_method=None, method_parameters=None,
     margin_mm=(0.0, 0.0, 0.0), seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
         gpu_slices=None, reconstruction="cartesian2d", apply_hamming=True, image_oversampling="remove", kspace_oversampling="retain",
     save_complex=False, save_raw=False,
@@ -160,6 +170,66 @@ def _acquisition_geometry(rc, seq_params, body):
         body_center=body.center() if affine is None else None)
 
 
+def _sequence_stack(acquisition, layout, sequence_file):
+    """(Geometry, position of every slice in the sequence (mm)). The slices of a multislice sequence come from its file."""
+    offsets = (layout or {}).get("slice_offsets_mm") or [0.0]
+    if len(offsets) == 1:
+        return acquisition, offsets * acquisition.num_slices
+    spacing = layout["slice_spacing_mm"]
+    if acquisition.num_slices != len(offsets) or abs(acquisition.slice_spacing_mm - spacing) > 0.05:
+        print(f"  Slices: {os.path.basename(sequence_file)} excites {len(offsets)} slices every {spacing:.4g} mm; they replace the "
+              f"requested {acquisition.num_slices} slice(s) every {acquisition.slice_spacing_mm:.4g} mm. The center and the "
+              "orientation are kept.")
+    return geometry_module.sequence_stack_geometry(acquisition, len(offsets), spacing), offsets
+
+
+def _bands_m(acquisition, factor):
+    """Parts of the object along the phase direction which are simulated separately, or [(None, None)] for all of it.
+
+    A scan that skips lines (factor R) has a field of view R times smaller and needs several receive coils to undo the
+    aliasing. There is one ideal coil here, so the object is simulated in 2R bands, each of which fits in the small field
+    of view: this is an ideal parallel imaging reconstruction, without noise amplification or calibration errors.
+    """
+    if factor == 1:
+        return [(None, None)]
+    fov = acquisition.fov_mm[1] * 1e-3
+    edges = np.linspace(-fov / 2.0, fov / 2.0, 2 * factor + 1)
+    edges[0], edges[-1] = -np.inf, np.inf
+    return list(zip(edges[:-1], edges[1:]))
+
+
+def _collect_profiles(kspace, k, t_adc, lengths, events, offsets_mm, order):
+    """Imaging readouts of every slice, in the acquisition order of the first one: (signals, k, t, events).
+
+    ``order[i]`` is the slice of simulation ``i``. The readouts of the other slices and calibration scans are left out.
+    """
+    distinct = list(dict.fromkeys(offsets_mm))
+    groups = dict(zip(distinct, slice_layout.profiles_by_slice(events, distinct)))
+    start = np.concatenate([[0], np.cumsum(lengths)[:-1]]).astype(int)
+
+    def rows(profiles):
+        return np.stack([k[start[p]:start[p] + lengths[p]] for p in profiles])
+
+    first = groups[offsets_mm[0]]
+    reference = rows(first)
+    rank = np.argsort(np.argsort(reference[:, :, 1].mean(axis=1), kind="stable"), kind="stable")
+    line_step = np.ptp(reference[:, :, 1]) / max(len(first) - 1, 1)
+    arranged = {}
+    for offset, profiles in groups.items():
+        if len(profiles) != len(first):
+            raise UnsupportedAcquisitionError("the slices do not have the same number of readouts")
+        own = rows(profiles)
+        sorted_profiles = np.asarray(profiles)[np.argsort(own[:, :, 1].mean(axis=1), kind="stable")]
+        arranged[offset] = sorted_profiles[rank]
+        difference = np.abs(rows(arranged[offset])[:, :, :2] - reference[:, :, :2]).max()
+        if line_step > 0 and difference > 0.01 * line_step:
+            raise UnsupportedAcquisitionError(
+                f"the slices do not acquire the same k-space lines (difference {difference:.3g} 1/m)")
+    signals = [np.stack([data[p] for p in arranged[offsets_mm[s]]]) for data, s in zip(kspace, order)]
+    times = np.concatenate([t_adc[start[p]:start[p] + lengths[p]] for p in first])
+    return signals, reference, times, slice_layout.events_of_profiles(events, first)
+
+
 def _readout_report(k, acquisition, requested_os):
     kx = np.asarray(k, dtype=np.float64)[:, :, 0]
     order = np.argsort(kx, axis=1, kind="stable")
@@ -202,13 +272,13 @@ def _resolve_spacing(rc, iso_cfg, acquisition, verbose=True):
     if not auto and isochromats_module.lattice_spacing_mm(iso_cfg.methods, parameters, voxel_mm) is None:
         return iso_cfg, None, []
     try:
-        k_extent = sequence_k_extent(rc.acquisition.sequence)
+        k_extent, repetition = sequence_moments(rc.acquisition.sequence)
     except SequenceError:
         if auto:
             raise
         return iso_cfg, None, []
-    parameters, report = isochromats_module.resolve_auto_spacing(parameters, k_extent, voxel_mm)
-    warnings_ = isochromats_module.aliasing_warnings(iso_cfg.methods, parameters, k_extent, voxel_mm)
+    parameters, report = isochromats_module.resolve_auto_spacing(parameters, k_extent, voxel_mm, repetition)
+    warnings_ = isochromats_module.aliasing_warnings(iso_cfg.methods, parameters, k_extent, voxel_mm, repetition)
     if report:
         report["warnings"] = warnings_
     if verbose and report:
@@ -225,6 +295,16 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     bm = rc.body_model
     body = BodyModel.from_files(bm.rho, bm.t1, bm.t2, bm.delta_w, units=bm.units, b0=rc.acquisition.b0)
     acquisition = _acquisition_geometry(rc, seq_params, body)
+    layout = seq_params.get("slice_layout")
+    if layout and layout["problems"]:
+        raise SequenceError(f"{rc.acquisition.sequence}: the sequence is inconsistent as written, so no image can be "
+                            "reconstructed: " + "; ".join(layout["problems"]))
+    acquisition, offsets_mm = _sequence_stack(acquisition, layout, rc.acquisition.sequence)
+    factor = layout["acceleration"] if layout else 1
+    bands = _bands_m(acquisition, factor)
+    if factor > 1:
+        print(f"  Parallel imaging: the sequence acquires every {factor}. line; the image is unfolded ideally (single coil, "
+              f"{layout['calibration_profiles']} calibration readouts not used)")
     default_geometry_sources = {"matrix": "sequence", "fov_mm": "sequence", "slice_thickness_mm": "sequence"}
     resolved_details = dict(rc.resolved or {})
     iso_cfg = rc.isochromats
@@ -280,7 +360,8 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     prepare_bar = progress.ProgressBar(n_slices, "Preparing slices", "slice")
 
     _set_slice_context({"body": body, "acquisition": acquisition, "iso_cfg": iso_cfg, "out": out, "work": work,
-                        "save_isochromats": rc.output.save_isochromats})
+                        "save_isochromats": rc.output.save_isochromats, "slice_offsets_mm": offsets_mm,
+                        "bands_m": bands})
 
     def collect(result):
         if result["path"] is not _OUT_OF_MEMORY:
@@ -336,12 +417,14 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     if not valid:
         raise SimulationError("no isochromats in any slice")
 
-    sim_dirs = [os.path.join(work, f"sim_{k:03d}") for k, _ in valid]
+    entries = [(k, band, path) for k, paths in valid for band, path in paths]
+    sim_dirs = [os.path.join(work, f"sim_{k:03d}" + (f"_{band:02d}" if factor > 1 else "")) for k, band, _ in entries]
+    select = bool(layout) and (len(layout["slice_offsets_mm"]) > 1 or layout["calibration_profiles"] > 0)
     batch = run_slice_batch(
-        rc.acquisition.sequence, [p for _, p in valid], sim_dirs, b0=rc.acquisition.b0,
+        rc.acquisition.sequence, [path for *_, path in entries], sim_dirs, b0=rc.acquisition.b0,
         use_gpu=rc.execution.device == "gpu", n_threads=workers["threads"],
         parallel=rc.execution.gpu_slices if rc.execution.device == "gpu" else 1,
-        expected_sha256=sequence_sha256(rc.acquisition.sequence))
+        expected_sha256=sequence_sha256(rc.acquisition.sequence), profiles=select)
 
     backend = batch.backend
     from camrie_tools import __version__
@@ -351,20 +434,25 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
         "execution_backend": backend, "empty_slices": list(empty), "slice_batch_id": batch.batch_id,
         "koma_versions": batch.report["koma_versions"]})
     configuration.save_yaml(rc, os.path.join(out, "resolved_config.yaml"))
-    shape = batch.kspace[0].shape
-    signal = np.zeros((n_slices,) + shape, dtype=np.complex128)
-    for (index, _), data in zip(valid, batch.kspace):
-        if data.shape != shape:
-            raise SimulationError("slice signals have inconsistent acquisition shapes")
-        signal[index] = data
     try:
         with np.load(batch.trajectory_path, allow_pickle=False) as trajectory:
-            k = trajectory['k'].reshape(shape + (3,))
-            t_adc = trajectory['t']
+            k, t_adc = trajectory['k'], trajectory['t']
         with open(batch.events_path, encoding='utf-8') as handle:
             events = json.load(handle)
+        kspace = batch.kspace
+        if select:
+            kspace, k, t_adc, events = _collect_profiles(
+                kspace, k, t_adc, [len(p) for p in kspace[0]], events, offsets_mm, [index for index, *_ in entries])
+        shape = kspace[0].shape
+        k = k.reshape(shape + (3,))
     except (OSError, ValueError, KeyError) as exc:
         raise SimulationError(f"missing or inconsistent trajectory/events: {exc}") from exc
+    band_signal = np.zeros((n_slices, len(bands)) + shape, dtype=np.complex128)
+    for (index, band, _), data in zip(entries, kspace):
+        if data.shape != shape:
+            raise SimulationError("slice signals have inconsistent acquisition shapes")
+        band_signal[index, band] = data
+    signal = band_signal.sum(axis=1)                       # the parts add up to the signal of the whole slice
     report = sequence_report(rc.acquisition.sequence)
     requested_os = report["encoding"]["readout_os_requested"]["value"]
     readout_report = _readout_report(k, acquisition, requested_os)
@@ -381,7 +469,8 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
                     readout=readout_report)
     final, complex_path, findings = _reconstruct_outputs(
         signal, k, events, acquisition, out, rc.reconstruction.module, rc.reconstruction.filter,
-        rc.output.save_complex, rc.reconstruction.image_oversampling, rc.reconstruction.kspace_oversampling)
+        rc.output.save_complex, rc.reconstruction.image_oversampling, rc.reconstruction.kspace_oversampling,
+        band_signal=band_signal if factor > 1 else None)
     report['reconstruction'] = findings
     report["readout"]["image_oversampling_choice"] = rc.reconstruction.image_oversampling
     report["readout"]["kspace_oversampling_choice"] = rc.reconstruction.kspace_oversampling
@@ -396,7 +485,7 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
 
 
 def _reconstruct_outputs(signal, k, events, acquisition, out, module, filter, save_complex,
-                         image_oversampling="remove", kspace_oversampling="retain"):
+                         image_oversampling="remove", kspace_oversampling="retain", band_signal=None):
     """Validate and calculate every slice before writing any reconstruction output."""
     import SimpleITK as sitk
     if image_oversampling not in configuration.OVERSAMPLING_CHOICES:
@@ -404,7 +493,17 @@ def _reconstruct_outputs(signal, k, events, acquisition, out, module, filter, sa
     if kspace_oversampling not in configuration.OVERSAMPLING_CHOICES:
         raise ConfigurationError(f"kspace_oversampling: expected one of {configuration.OVERSAMPLING_CHOICES}")
     rec = get_reconstructor(module)
-    findings = rec.check_supported(events, k, acquisition.matrix)
+    lines = None
+    if band_signal is not None:
+        lines, factor = signal.shape[1], band_signal.shape[1] // 2
+    elif signal.shape[1] < acquisition.matrix[0]:
+        raise UnsupportedAcquisitionError(
+            f"the data have {signal.shape[1]} of {acquisition.matrix[0]} lines (parallel imaging); they can only be unfolded "
+            "during the simulation, not from the raw data of one coil")
+    findings = rec.check_supported(events, k, acquisition.matrix, lines)
+    if lines is not None:
+        findings["parallel_imaging"] = {"factor": factor, "acquired_lines": lines, "lines": acquisition.matrix[0],
+                                        "unfolding": "ideal: the object is simulated in bands which do not alias"}
     spacing = tuple(v * 1e-3 for v in acquisition.voxel_mm)
     acquired_data = [rec.assemble_cartesian(item, k) for item in signal]
     _raw_k, raw_kx, _raw_ky = acquired_data[0]
@@ -415,21 +514,43 @@ def _reconstruct_outputs(signal, k, events, acquisition, out, module, filter, sa
     output_nx = acquired_nx if retained else nominal_nx
     output_matrix = (ny, output_nx)
     image_removal = None
+
+    def unfold(reconstruct_item):
+        """Sum over the bands of the object, each within the reduced field of view around it."""
+        volume = []
+        centers = (np.arange(ny) - (ny - 1) / 2.0) / ny       # of the lines, in units of the phase FOV
+        for parts in band_signal:
+            image = 0.0
+            for band, item in enumerate(parts):
+                if not item.any():
+                    continue
+                middle = (band + 0.5) / (2 * factor) - 0.5
+                inside = np.abs(centers - middle) <= 0.5 / factor
+                image = image + reconstruct_item(item).image * inside[:, None]
+            volume.append(image if np.ndim(image) else np.zeros((ny, output_nx), dtype=np.complex128))
+        return volume
+
+    images = None
     if image_oversampling == "remove":
         image_results = []
         removal_statuses = []
         for item in signal:
             result, removal_status = rec.reconstruct_without_readout_oversampling(
-                item, k, output_matrix, spacing, filter)
+                item, k, output_matrix, spacing, filter, lines)
             image_results.append(result)
             removal_statuses.append(removal_status)
         if any(status != removal_statuses[0] for status in removal_statuses[1:]):
             raise SimulationError("readout oversampling removal status differs between slices")
         results = image_results
         image_removal = removal_statuses[0]
+        if band_signal is not None:
+            images = unfold(lambda item: rec.reconstruct_without_readout_oversampling(
+                item, k, output_matrix, spacing, filter, lines)[0])
     else:
-        results = [rec.reconstruct(item, k, output_matrix, spacing, filter) for item in signal]
-    volume = np.stack([r.image for r in results]).astype(np.complex64)
+        results = [rec.reconstruct(item, k, output_matrix, spacing, filter, lines) for item in signal]
+        if band_signal is not None:
+            images = unfold(lambda item: rec.reconstruct(item, k, output_matrix, spacing, filter, lines))
+    volume = np.stack([r.image for r in results] if images is None else images).astype(np.complex64)
     output_geometry = geometry_module.resized_readout_geometry(acquisition, output_nx)
     findings["readout"] = readout
     findings["image_oversampling"] = {

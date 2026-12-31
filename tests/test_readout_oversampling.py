@@ -153,9 +153,9 @@ def test_image_oversampling_removal_reconstructs_from_spatially_cropped_kspace(t
     reconstruction_inputs = []
     reconstruct = cartesian2d.reconstruct
 
-    def capture_reconstruction(input_signal, input_k, matrix, spacing, filter):
+    def capture_reconstruction(input_signal, input_k, matrix, spacing, filter, lines=None):
         reconstruction_inputs.append((np.shape(input_signal), np.shape(input_k)))
-        return reconstruct(input_signal, input_k, matrix, spacing, filter)
+        return reconstruct(input_signal, input_k, matrix, spacing, filter, lines)
 
     monkeypatch.setattr(cartesian2d, "reconstruct", capture_reconstruction)
     out = tmp_path / "image-oversampling-removed"

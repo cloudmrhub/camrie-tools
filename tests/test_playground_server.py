@@ -9,6 +9,7 @@ pytest.importorskip("flask")
 
 from camrie_tools import playground_server
 from camrie_tools.playground_server import create_app
+from test_slice_layout import spin_echo_mtrk
 
 
 @pytest.fixture(autouse=True)
@@ -25,10 +26,11 @@ def sequence_library(tmp_path):
     return directory
 
 
-def test_sequence_library_lists_top_level_pulseq_files(sequence_library, tmp_path):
+def test_sequence_library_lists_top_level_sequence_files(sequence_library, tmp_path):
     (sequence_library / "zeta.seq").write_text("sequence")
     (sequence_library / "alpha.SEQ").write_text("sequence")
-    (sequence_library / "ignored.mtrk").write_text("sequence")
+    (sequence_library / "middle.mtrk").write_text("sequence")
+    (sequence_library / "ignored.txt").write_text("not a sequence")
     nested = sequence_library / "nested"
     nested.mkdir()
     (nested / "nested.seq").write_text("sequence")
@@ -38,7 +40,7 @@ def test_sequence_library_lists_top_level_pulseq_files(sequence_library, tmp_pat
 
     assert response.status_code == 200
     sequences = response.get_json()["sequences"]
-    assert [item["name"] for item in sequences] == ["alpha.SEQ", "zeta.seq"]
+    assert [item["name"] for item in sequences] == ["alpha.SEQ", "middle.mtrk", "zeta.seq"]
     assert all(Path(item["path"]).is_absolute() for item in sequences)
 
 
@@ -94,6 +96,20 @@ def test_a_sequence_can_be_added_to_the_library_but_never_overwritten(sequence_l
     assert (sequence_library / "mine.seq").read_bytes() == PULSEQ_TEXT
     names = [item["name"] for item in client.get("/api/sequences").get_json()["sequences"]]
     assert names == ["mine.seq", "my sequence (v2).seq"]
+
+
+def test_mtrk_sequences_are_listed_added_and_plotted(sequence_library, tmp_path):
+    client = create_app(page=tmp_path / "page.html", sequence_dir=sequence_library).test_client()
+    content = json.dumps(spin_echo_mtrk("ctr(1)")).encode()
+
+    added = upload_sequence(client, content=content, filename="se.mtrk", name="mine")
+    broken = upload_sequence(client, content=PULSEQ_TEXT, filename="other.mtrk")
+    plot = client.get("/api/sequence-plot", query_string={"source": "library", "name": "mine.mtrk"})
+
+    assert added.status_code == 201 and added.get_json()["name"] == "mine.mtrk"
+    assert broken.status_code == 422 and "MTRK" in broken.get_json()["error"]
+    assert [item["name"] for item in client.get("/api/sequences").get_json()["sequences"]] == ["mine.mtrk"]
+    assert plot.status_code == 200 and plot.data.startswith(b"\x89PNG")
 
 
 def test_bad_sequence_uploads_are_refused_and_leave_nothing(sequence_library, tmp_path):

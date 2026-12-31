@@ -75,7 +75,8 @@ def test_bundled_pulseq_values_equal_the_file():
     analysis = p["readout_analysis"]
     assert analysis["status"] == "inferred"
     assert analysis["nonuniform_edge_steps"] == 1 and analysis["plateau_fraction"] > 0.99
-    assert set(p) == set(QUANTITIES) | {"source", "missing", "readout_analysis"}
+    assert set(p) == set(QUANTITIES) | {"source", "missing", "readout_analysis", "slice_layout"}
+    assert p["slice_layout"]["problems"] == [] and p["slice_layout"]["slice_offsets_mm"] == [0.0]
 
 
 def test_bundled_mtrk_values_equal_the_file():
@@ -83,15 +84,15 @@ def test_bundled_mtrk_values_equal_the_file():
     adc = next(o for o in raw["objects"].values() if o.get("type") == "adc")
     rf = next(o for o in raw["objects"].values() if o.get("purpose") == "excitation")
     p = read_sequence_params(BUNDLED_MTRK)
-    assert (p["nP"], p["nF"], p["oversampling"]) == (raw["infos"]["pelines"], adc["samples"], 1)
+    assert (p["nP"], p["nF"], p["oversampling"]) == (raw["infos"]["pelines"], adc["samples"], 2)
     # The request is preserved, while KomaInterface's emitted ADC count is reported separately.
     assert raw["settings"]["readout_os"] == 2
-    assert p["readout_os_requested"] == 2 and p["readout_os_effective"] == 1
+    assert p["readout_os_requested"] == 2 and p["readout_os_effective"] == 2
     assert p["source"]["readout_os_requested"] == "file"
     assert p["source"]["readout_os_effective"] == "backend"
     assert p["source"]["oversampling"] == "backend"
-    assert p["nF_raw"] == adc["samples"] and p["source"]["nF_raw"] == "file"
-    assert p["n_adc"] == raw["infos"]["pelines"] * adc["samples"]
+    assert p["nF_raw"] == 2 * adc["samples"] and p["source"]["nF_raw"] == "file"
+    assert p["n_adc"] == raw["infos"]["pelines"] * 2 * adc["samples"]
     assert p["fov_mm"] == [float(raw["infos"]["fov"])] * 2 and p["slice_thickness_mm"] == float(rf["thickness"])
     # an MTRK file that writes no timing definition leaves TR, TE and the duration missing
     assert p["missing"] == ["duration_s", "tr_s", "te_s"]
