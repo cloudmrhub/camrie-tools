@@ -15,9 +15,9 @@ FORMAT_VERSION = 1
 
 def save(path, *, signal, k, t_adc, geometry, events, encoding, sequence_sha256, resolved,
          empty_slices=(), readout=None):
-    """Save receiver-demodulated complex signal in [slice, profile, sample] order."""
+    """Save receiver-demodulated complex signal in [slice, profile, sample] order ([coil, ...] with receive coils)."""
     signal = np.asarray(signal)
-    np_, ns = signal.shape[1:]
+    np_, ns = signal.shape[-2:]
     metadata = dict(geometry=geometry.to_dict(), events=events, resolved_configuration=resolved,
                     trajectory_source='k', receiver_phase='applied_once_by_KomaMRI', empty_slices=list(empty_slices),
                     readout=dict(readout or {}))
@@ -62,11 +62,11 @@ def load(path):
                     slice_gap_mm=g['slice_spacing_mm'] - g['slice_thickness_mm'],
                     num_slices=g['num_slices'], affine=g['affine'])
         s = a['signal']
-        if s.ndim != 3 or not np.iscomplexobj(s) or min(s.shape) < 1 or not np.isfinite(s).all():
-            raise ValueError('signal must be finite complex [slice, profile, sample]')
-        if s.shape[0] != geometry.num_slices:
+        if s.ndim not in (3, 4) or not np.iscomplexobj(s) or min(s.shape) < 1 or not np.isfinite(s).all():
+            raise ValueError('signal must be finite complex [slice, profile, sample] or [coil, slice, profile, sample]')
+        if s.shape[-3] != geometry.num_slices:
             raise ValueError('signal slice count differs from AcquisitionGeometry')
-        nprofiles, nsamples = s.shape[1:]
+        nprofiles, nsamples = s.shape[-2:]
         if a['k'].shape != (nprofiles, nsamples, 3) or not np.isfinite(a['k']).all():
             raise ValueError('k shape or finite values do not match signal')
         if a['t_adc'].shape != (nprofiles * nsamples,) or not np.isfinite(a['t_adc']).all():
@@ -99,9 +99,9 @@ def load(path):
         if not isinstance(saved_complex, bool):
             raise ValueError('resolved_configuration.output.save_complex must be boolean')
         empty = m['empty_slices']
-        if not isinstance(empty, list) or any(type(i) is not int or not 0 <= i < s.shape[0] for i in empty):
+        if not isinstance(empty, list) or any(type(i) is not int or not 0 <= i < s.shape[-3] for i in empty):
             raise ValueError('empty_slices must contain valid slice indices')
-        if len(set(empty)) != len(empty) or any(np.any(s[i] != 0) for i in empty):
+        if len(set(empty)) != len(empty) or any(np.any(s[..., i, :, :] != 0) for i in empty):
             raise ValueError('empty_slices disagrees with signal')
         return a, m, geometry
     except Exception as exc:

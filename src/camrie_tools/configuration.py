@@ -140,6 +140,7 @@ class BodyModelConfig:
     t2: str
     delta_w: Optional[str]
     units: Mapping[str, str]
+    b1_minus: Tuple[str, ...] = ()      # receive sensitivity maps, one for each coil
 
 
 @dataclass(frozen=True)
@@ -608,6 +609,13 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
     delta_w = (_image_path(body["delta_w"], "body_model.delta_w", errors)
                if body.get("delta_w") is not None else None)
     units = _units(body.get("units"), errors)
+    b1_minus = body.get("b1_minus") or ()
+    if isinstance(b1_minus, (str, os.PathLike)):
+        b1_minus = (b1_minus,)
+    if not isinstance(b1_minus, (list, tuple)):
+        errors.append("body_model.b1_minus: must be a list of files, one for each receive coil")
+        b1_minus = ()
+    b1_minus = tuple(_image_path(p, f"body_model.b1_minus[{i}]", errors) for i, p in enumerate(b1_minus))
 
     sequence = (_sequence_path(acq["sequence"], "acquisition.sequence", errors)
                 if acq.get("sequence") is not None else None)
@@ -737,7 +745,7 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
             f"{len(errors)} problem(s) in the configuration:\n  - " + "\n  - ".join(errors))
 
     return ResolvedConfiguration(
-        body_model=BodyModelConfig(rho, t1, t2, delta_w, units),
+        body_model=BodyModelConfig(rho, t1, t2, delta_w, units, b1_minus),
         acquisition=AcquisitionConfig(sequence, b0),
         prescription=PrescriptionConfig(affine, normal, isocenter, rotation, translation, num_slices, gap),
         isochromats=IsochromatsConfig(methods, parameters, margin, seed),
@@ -757,6 +765,7 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
 API_KEYWORDS: Mapping[str, Tuple[str, str]] = {
     "rho_path": ("body_model", "rho"), "t1_path": ("body_model", "t1"), "t2_path": ("body_model", "t2"),
     "delta_w_path": ("body_model", "delta_w"), "units": ("body_model", "units"),
+    "b1_minus_paths": ("body_model", "b1_minus"),
     "sequence_file": ("acquisition", "sequence"), "b0": ("acquisition", "b0"),
     "affine": ("prescription", "affine"), "isocenter_mm": ("prescription", "isocenter_mm"),
     "slice_normal": ("prescription", "slice_normal"), "rotation_deg": ("prescription", "rotation_deg"),

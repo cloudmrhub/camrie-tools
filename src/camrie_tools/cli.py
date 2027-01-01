@@ -24,7 +24,7 @@ S = argparse.SUPPRESS
 # argparse destination -> (section, key). Method flags are under isochromats.parameters.
 _OPTION_FIELDS: Mapping[str, Any] = {
     "rho": ("body_model", "rho"), "t1": ("body_model", "t1"), "t2": ("body_model", "t2"),
-    "delta_w": ("body_model", "delta_w"),
+    "delta_w": ("body_model", "delta_w"), "b1_minus": ("body_model", "b1_minus"),
     "sequence": ("acquisition", "sequence"), "b0": ("acquisition", "b0"),
     "normal": ("prescription", "slice_normal"), "isocenter": ("prescription", "isocenter_mm"),
     "rotation_deg": ("prescription", "rotation_deg"),
@@ -65,6 +65,8 @@ def _build_run_parser(sub: Any) -> None:
     a("--t1", metavar="FILE", default=S, help="T1 NIfTI")
     a("--t2", metavar="FILE", default=S, help="T2 NIfTI")
     a("--delta-w", dest="delta_w", metavar="FILE", default=S, help="optional off-resonance NIfTI")
+    a("--b1-minus", dest="b1_minus", nargs="+", metavar="FILE", default=S,
+      help="optional complex receive sensitivity (B1-) NIfTI of each coil: one k-space per coil, combined by root sum of squares")
     a("--units-config", dest="units_config", metavar="FILE", default=S,
       help="optional YAML unit mapping; direct --rho-unit/--t1-unit/--t2-unit/--delta-w-unit options are also available")
     for name in ("rho", "t1", "t2", "delta_w"):

@@ -5,7 +5,7 @@ The meter heuristic ``_normalise_sitk_to_mm`` lives here only. Depends on numpy,
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional, Tuple
+from typing import Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import SimpleITK as sitk
@@ -111,7 +111,7 @@ class TissueMap:
         return np.where(inside, value, 0.0)
 
 
-def load_tissue_map(path, name: str, unit: str) -> TissueMap:
+def load_tissue_map(path, name: str, unit: str, dtype=np.float64) -> TissueMap:
     """Read a NIfTI map with SimpleITK (RAS file header -> LPS physical space) as a TissueMap."""
     try:
         image = _normalise_sitk_to_mm(sitk.ReadImage(str(path)))
@@ -123,7 +123,68 @@ def load_tissue_map(path, name: str, unit: str) -> TissueMap:
     affine = np.eye(4)
     affine[:3, :3] = direction * np.array(image.GetSpacing())
     affine[:3, 3] = image.GetOrigin()
-    return TissueMap(name, sitk.GetArrayFromImage(image).astype(np.float64), affine, unit)
+    return TissueMap(name, sitk.GetArrayFromImage(image).astype(dtype), affine, unit)
+
+
+RECEIVE_EDGE_VOXELS = 3
+
+
+class ReceiveCoils:
+    """Receive sensitivity maps B1- of several coils, one complex NIfTI for each coil.
+
+    Coil ``c`` receives ``sum over the isochromats of C_c(r) * Mxy(r, t)``, where C_c is the map as it is stored: MARIE writes
+    ``mu0 * (Hx - i Hy)`` for fields which vary as exp(+i w t), which is the receive sensitivity itself (no conjugate).
+
+    The maps are usually zero outside the body. An isochromat at the surface would then get a part of its sensitivity, so
+    the values are first continued ``RECEIVE_EDGE_VOXELS`` voxels outwards (nearest value). All the coils are divided by one
+    common number, ``scale``: the largest root sum of squares of the maps. Their ratios do not change.
+    """
+
+    def __init__(self, maps: Sequence[TissueMap]):
+        first = maps[0]
+        for item in maps[1:]:
+            if item.data.shape != first.data.shape or not np.allclose(item.affine_lps, first.affine_lps, atol=1e-3):
+                raise ConfigurationError("body_model.b1_minus: the maps of the coils do not have the same grid")
+        for index, item in enumerate(maps):
+            if not np.isfinite(item.data).all():
+                raise ConfigurationError(f"body_model.b1_minus: map {index + 1} has values which are not finite")
+        power = sum(np.abs(item.data) ** 2 for item in maps)
+        support = power > 0
+        if not support.any():
+            raise ConfigurationError("body_model.b1_minus: all the maps are zero")
+        self.scale = float(np.sqrt(power.max()))
+        where = np.nonzero(support)
+        box = tuple(slice(max(int(w.min()) - RECEIVE_EDGE_VOXELS, 0), int(w.max()) + RECEIVE_EDGE_VOXELS + 1) for w in where)
+        support = support[box]
+        nearest = None
+        if not support.all():
+            from scipy.ndimage import distance_transform_edt
+
+            distance, nearest = distance_transform_edt(~support, return_indices=True)
+            near = distance <= RECEIVE_EDGE_VOXELS
+        affine = first.affine_lps.copy()
+        affine[:3, 3] = (first.affine_lps @ np.array([box[2].start, box[1].start, box[0].start, 1.0]))[:3]
+        self.maps = []
+        for item in maps:
+            data = item.data[box] / self.scale
+            if nearest is not None:
+                data = np.where(near, data[tuple(nearest)], 0)
+            self.maps.append(TissueMap(item.name, data.astype(np.complex64), affine, item.unit))
+
+    @classmethod
+    def from_files(cls, paths):
+        return cls([load_tissue_map(path, "b1_minus", "", np.complex64) for path in paths])
+
+    def __len__(self) -> int:
+        return len(self.maps)
+
+    @property
+    def spacing_mm(self) -> float:
+        return float(np.linalg.norm(self.maps[0].affine_lps[:3, :3], axis=0).min())
+
+    def evaluate(self, points_world) -> np.ndarray:
+        """Sensitivity of every coil at world points: complex [n, coils]; 0 outside the maps."""
+        return np.stack([item.evaluate(points_world, 1.0) for item in self.maps], axis=1)
 
 
 class BodyModel:

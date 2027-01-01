@@ -11,6 +11,8 @@
 #   sequence_events.json (per block events of the object that was simulated).
 # * Per manifest entry {phantom, output}: signal_flat.npz (complex64 samples in acquisition order and profile lengths),
 #   k.npz (Np x Nf complex64, only when every profile has the same length) and info.json.
+# * An entry may name a "coils" file (x, y, z in m and sens [x, y, z, coil]): KomaMRI then weights every isochromat with the
+#   sensitivity of each receive coil, and signal_flat.npz holds samples x coils (no k.npz).
 # * Any exception leaves the script with a nonzero exit status; there is no CPU fallback for --gpu.
 
 using SHA
@@ -112,23 +114,25 @@ sequence_fingerprint(seq) = (sum(Float64.(seq.DUR)),
                              sum(sum_abs(seq.RF[1, i].A) for i in 1:length(seq.DUR)),
                              Int(sum(seq.ADC.N)))
 
-function write_signal(raw, directory::String, B0::Float64, n_spins::Int, expected_samples::Int)
+function write_signal(raw, directory::String, B0::Float64, n_spins::Int, expected_samples::Int, n_coils::Int = 1)
     profiles = raw.profiles
     Np = length(profiles)
     lengths = Int32[size(p.data, 1) for p in profiles]
-    all(p -> size(p.data, 2) == 1, profiles) || error("multi-coil data returned: unsupported")
-    flat = ComplexF32[v for p in profiles for v in p.data[:, 1]]
+    coils = size(profiles[1].data, 2)
+    coils == n_coils || error("the simulation returned $coils coils instead of $n_coils")
+    flat = coils == 1 ? ComplexF32[v for p in profiles for v in p.data[:, 1]] :
+        reduce(vcat, [ComplexF32.(p.data) for p in profiles])
     sum(Int, lengths) == expected_samples ||
         error("signal has $(sum(Int, lengths)) samples but the sequence has $expected_samples ADC samples")
     mkpath(directory)
     NPZ.npzwrite(joinpath(directory, "signal_flat.npz"), Dict("data" => flat, "profile_lengths" => lengths))
     rectangular = Np > 0 && all(==(lengths[1]), lengths)
     ks = joinpath(directory, "k.npz")
-    if rectangular
+    if rectangular && coils == 1
         K = permutedims(reshape(flat, Int(lengths[1]), Np))
         NPZ.npzwrite(ks, K)
     end
-    info = Dict("version" => "camrie_v2_batch", "KS" => rectangular ? ks : nothing, "signal_flat" => joinpath(directory, "signal_flat.npz"),
+    info = Dict("version" => "camrie_v2_batch", "n_coils" => coils, "KS" => rectangular && coils == 1 ? ks : nothing, "signal_flat" => joinpath(directory, "signal_flat.npz"),
                 "B0" => B0, "Np" => Np, "Nf" => rectangular ? Int(lengths[1]) : nothing, "rectangular" => rectangular,
                 "n_samples" => sum(Int, lengths), "n_spins" => n_spins)
     write(joinpath(directory, "info.json"), JSON.json(info))
@@ -159,6 +163,11 @@ function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64
     sim_params["Nthreads"] = GPU ? 1 : Threads.nthreads()
     # KomaMRI 0.15 keeps the field strength in the hardware limits
     scanner = isdefined(Koma, :HardwareLimits) ? Koma.Scanner(limits = Koma.HardwareLimits(; B0)) : Koma.Scanner(; B0)
+    function coil_scanner(path)
+        maps = NPZ.npzread(path)
+        receiver = Koma.KomaMRIBase.ArbitraryCoilSens(maps["x"], maps["y"], maps["z"], maps["sens"])
+        return Koma.Scanner(limits = Koma.HardwareLimits(; B0), receiver = receiver), size(maps["sens"], 4)
+    end
 
     batch = JSON.parsefile(batch_file)
     n_entries = length(batch)
@@ -173,8 +182,9 @@ function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64
         println("  entry $i/$n_entries: ", entry["phantom"])
         obj = KomaInterface.load_phantom(entry["phantom"])
         n_spins = length(obj.x)
-        raw = Koma.simulate(obj, seq, scanner; sim_params = copy(sim_params))
-        Np, rect = write_signal(raw, entry["output"], B0, n_spins, n_adc)
+        entry_scanner, n_coils = haskey(entry, "coils") ? coil_scanner(entry["coils"]) : (scanner, 1)
+        raw = Koma.simulate(obj, seq, entry_scanner; sim_params = copy(sim_params))
+        Np, rect = write_signal(raw, entry["output"], B0, n_spins, n_adc, n_coils)
         println("    entry $i: $n_spins isochromats, $Np profiles", rect ? "" : " (not rectangular)")
     end
     if parallel == 1

@@ -119,7 +119,7 @@ def _load_spec(path: str) -> Dict[str, Any]:
             body = run["body_model"]
             if not isinstance(body, dict):
                 raise ConfigurationError(f"{label}.body_model: expected an object")
-            invalid_body = sorted(set(body) - {"rho", "t1", "t2", "delta_w", "units"})
+            invalid_body = sorted(set(body) - {"rho", "t1", "t2", "delta_w", "b1_minus", "units"})
             missing = [key for key in ("rho", "t1", "t2") if not isinstance(body.get(key), str) or not body[key].strip()]
             if invalid_body or missing:
                 raise ConfigurationError(

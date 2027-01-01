@@ -149,13 +149,22 @@ def save_phantom_hdf5(phantom: Mapping[str, Any], output_path: str) -> str:
     return output_path
 
 
+def save_coil_maps(path: str, x, y, z, sensitivity) -> str:
+    """Write the receive sensitivity on a grid of the acquisition frame: ``x, y, z`` in m, ``sens`` [x, y, z, coil]."""
+    np.savez(path, x=np.asarray(x, np.float32), y=np.asarray(y, np.float32), z=np.asarray(z, np.float32),
+             sens=np.asarray(sensitivity, np.complex64))
+    return path
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # One Slice_Batch
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @dataclass(frozen=True)
 class BatchResult:
-    """What a Slice_Batch produced: per entry the complex signal (profiles x samples) and its info, and the batch files."""
+    """What a Slice_Batch produced: per entry the complex signal (profiles x samples) and its info, and the batch files.
+
+    With receive coils the signal of an entry has one more axis in front: the coils."""
 
     batch_id: str
     kspace: Tuple[np.ndarray, ...]
@@ -294,12 +303,14 @@ def julia_session(*, use_gpu: bool, n_threads: Optional[int] = None, backend: Op
 def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs: Sequence[str], *, b0: float = 3.0,
                     use_gpu: bool = False, n_threads: Optional[int] = None, expected_sha256: Optional[str] = None,
                     backend: Optional[JuliaBackend] = None, batch_id: Optional[str] = None,
-                    parallel: int = 1, profiles: bool = False) -> BatchResult:
+                    parallel: int = 1, profiles: bool = False,
+                    coil_paths: Optional[Sequence[str]] = None) -> BatchResult:
     """Simulate every phantom in one Julia process; raises SimulationError/GpuUnavailableError, never retries or falling back.
 
     ``n_threads`` defaults to every core available to the process. ``parallel`` slices are simulated at the same time
     (the CPU threads are shared out between them). With ``profiles`` each signal is the list of its readouts, which may have
-    different lengths (calibration scans)."""
+    different lengths (calibration scans). ``coil_paths`` names the sensitivity file of each phantom (see
+    ``save_coil_maps``): the signal of every receive coil is then returned."""
     if not phantom_paths or len(phantom_paths) != len(sim_output_dirs):
         raise SimulationError("a Slice_Batch needs one output directory for each phantom file and at least one phantom")
     if n_threads is None:
@@ -311,7 +322,10 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
     os.makedirs(batch_dir, exist_ok=True)
     manifest = os.path.join(batch_dir, "batch_manifest.json")
     with open(manifest, "w") as handle:
-        json.dump([{"phantom": str(p), "output": str(o)} for p, o in zip(phantom_paths, sim_output_dirs)], handle, indent=2)
+        entries = [{"phantom": str(p), "output": str(o)} for p, o in zip(phantom_paths, sim_output_dirs)]
+        for entry, path in zip(entries, coil_paths or ()):
+            entry["coils"] = str(path)
+        json.dump(entries, handle, indent=2)
     command = build_batch_command(backend, sequence_file=sequence_file, manifest_path=manifest, out_dir=batch_dir, b0=b0,
                                   n_threads=n_threads, use_gpu=use_gpu, parallel=parallel)
     print(f"[Slice_Batch {batch_id}] {len(phantom_paths)} slice(s): {' '.join(command)}")
@@ -346,13 +360,21 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
             info = json.load(handle)
         if profiles:
             with np.load(info["signal_flat"], allow_pickle=False) as loaded:
-                kspace.append(np.split(loaded["data"], np.cumsum(loaded["profile_lengths"])[:-1]))
+                data, cuts = loaded["data"], np.cumsum(loaded["profile_lengths"])[:-1]
+                kspace.append([np.split(coil, cuts) for coil in data.reshape(len(data), -1).T] if coil_paths
+                              else np.split(data, cuts))
             infos.append(info)
             continue
         if not info.get("rectangular"):
             raise UnsupportedAcquisitionError(
                 f"Slice_Batch {batch_id}: the profiles have different lengths (non-rectangular acquisition, e.g. EPI or "
                 "radial); only Cartesian acquisitions with equal profiles are supported")
+        if coil_paths:
+            with np.load(info["signal_flat"], allow_pickle=False) as loaded:
+                data = loaded["data"]
+                kspace.append(data.reshape(len(data), -1).T.reshape(-1, info["Np"], info["Nf"]))
+            infos.append(info)
+            continue
         loaded = np.load(info["KS"], allow_pickle=False)
         try:
             kspace.append(np.asarray(loaded[list(loaded.keys())[0]] if hasattr(loaded, "keys") else loaded))

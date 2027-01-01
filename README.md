@@ -193,6 +193,14 @@ ADC sample count.
 
 The public API is `camrie_tools.pipeline.run_pipeline`. Its required inputs are `rho_path`, `t1_path`, `t2_path`, `sequence_file` and `output_dir`. Maps are NIfTI files. T2 is required. An optional off-resonance map uses `delta_w_path`; omission means zero off-resonance.
 
+**Receive coils.** `b1_minus_paths` (`--b1-minus FILE ...`) is an optional list of complex B1- maps, one for each receive coil. KomaMRI then weights every isochromat with the map at its position:
+
+`s_c(t) = sum over the isochromats of B1-_c(r) * Mxy(r, t)`
+
+The run writes one k-space for each coil, `kspace_coil_00.nii.gz`, `kspace_coil_01.nii.gz`, ..., instead of `kspace.nii.gz`. `reconstruction.nii.gz` is the root sum of squares of the coil images, without noise (`cm2DReconRSS` of cloudmr-tools gives the same). The maps are used as they are stored: MARIE writes `mu0 (Hx - i Hy)`, which is the receive sensitivity itself. Outside the body, where MARIE stores zero, the maps are continued three voxels outwards, so the surface of the body keeps its full sensitivity. All coils are divided by one common number, written in `reconstruction_report.json`.
+
+This is not a multiplication of the k-space: a sensitivity multiplies the object, so in k-space it is a convolution. Multiplying the image afterwards is only an approximation, because artifacts and shifted fat would get the sensitivity of the wrong place.
+
 ```python
 from camrie_tools.pipeline import run_pipeline
 from camrie_tools.sequence import sequence_path
@@ -315,7 +323,7 @@ Explicit CLI options override YAML, then defaults apply. `camrie run --config re
 
 | YAML section | Keys and defaults |
 |---|---|
-| `body_model` | required `rho`, `t1`, `t2`; `delta_w: null`; `units` as above |
+| `body_model` | required `rho`, `t1`, `t2`; `delta_w: null`; `b1_minus: []` (one complex map per receive coil); `units` as above |
 | `acquisition` | required `sequence`; `b0: 3`. The matrix, FOV and slice thickness are read from the sequence and are not keys. |
 | `prescription` | `affine: null`, `slice_normal: [0,0,1]` without affine, `isocenter_mm: null`, `rotation_deg: null`, `translation_mm: null`, `num_slices: 1`, `slice_gap_mm: 0` |
 | `isochromats` | `methods: [regular]`, `parameters` as above, `margin_mm: auto` (half the slice thickness on each side of the slice; `[0,0,0]` = nominal slice only), `seed: null` generates a saved seed |
@@ -351,7 +359,7 @@ with the time it was prepared, renewed at every download). To continue an interr
 
 ## Outputs and raw reconstruction
 
-A completed run writes `reconstruction.nii.gz` (magnitude), `kspace.nii.gz` (the selected complex k-space representation), `kspace_axes.json`, `kspace_acquired.nii.gz` with `kspace_acquired_axes.json` (the acquired representation), `resolved_config.yaml`, `sequence_report.json`, `reconstruction_report.json`, acquisition and reconstruction geometry, `series_spec.json`, and slice previews. When k-space oversampling is removed successfully, `kspace_processed.nii.gz` contains the derived data. Optional outputs are `reconstruction_complex.nii.gz`, `raw_data.npz` and per-slice isochromat NPZ files. Magnitude and complex images share the reconstruction geometry.
+A completed run writes `reconstruction.nii.gz` (magnitude), `kspace.nii.gz` (the selected complex k-space representation), `kspace_axes.json`, `kspace_acquired.nii.gz` with `kspace_acquired_axes.json` (the acquired representation), `resolved_config.yaml`, `sequence_report.json`, `reconstruction_report.json`, acquisition and reconstruction geometry, `series_spec.json`, and slice previews. When k-space oversampling is removed successfully, `kspace_processed.nii.gz` contains the derived data. With receive coils these k-space files exist once for each coil (`kspace_coil_00.nii.gz`, `kspace_acquired_coil_00.nii.gz`, `reconstruction_complex_coil_00.nii.gz`, ...). Optional outputs are `reconstruction_complex.nii.gz`, `raw_data.npz` and per-slice isochromat NPZ files. Magnitude and complex images share the reconstruction geometry.
 
 The sequence's nominal reconstruction matrix is `[Ny, Nx]`; the number of acquired ADC samples may be larger than nominal `Nx`. The nominal FOV is `[readout, phase]` and nominal readout voxel spacing is `FOV_readout / Nx`. Sequence reports distinguish nominal dimensions/FOV, acquired ADC count, requested sequence readout oversampling, and effective oversampling measured from the backend trajectory. For Pulseq, nominal readout size/oversampling may be inferred only from consistent ADC and physical trajectory evidence; these values are marked `trajectory`, not file-encoded, and rectangular matrices are supported. For MTRK, `settings.readout_os` is a requested setting only: the pinned backend may return a different sample count, which is reported rather than manufactured or repaired.
 
