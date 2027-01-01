@@ -641,6 +641,17 @@ def _generate_candidates(ctx: _Context, name: str, rng: np.random.Generator) -> 
 
 
 AUTO = "auto"
+
+
+def resolve_margin_mm(margin_mm, slice_thickness_mm: float) -> Tuple[float, float, float]:
+    """The margin in mm along readout, phase, slice. ``auto`` is half a slice thickness on each side of the slice.
+
+    A real pulse also excites some tissue just outside the nominal slice. With ``auto`` the simulated slab reaches one
+    slice thickness to both sides of the slice center, as in the reference simulations of the mtrk sequences.
+    """
+    if isinstance(margin_mm, str) and margin_mm == AUTO:
+        return (0.0, 0.0, 0.5 * float(slice_thickness_mm))
+    return tuple(float(m) for m in margin_mm)
 MAX_PHASE_CYCLES_PER_STEP = 0.5   # a lattice with k·d above this aliases (at k·d = 1 every point has the same phase)
 MIN_AUTO_SPACING_MM = 0.05        # floor of the automatic spacing: finer lattices are not practical
 SPOILED_T2_MS = 100.0             # typical tissue; fluid keeps its signal longer and may still show faint copies

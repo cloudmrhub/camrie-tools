@@ -374,7 +374,7 @@
               <option value="body">Body-model voxels</option>
             </select>
           </label>
-          <label>Margin · readout phase slice (mm)<input id="margin" value="0 0 0"></label>
+          <label>Margin · readout phase slice (mm), or auto<input id="margin" value="auto" title="auto: 0 0 and half the slice thickness, so the tissue that the pulse excites just outside the slice is simulated too"></label>
           <label>Random seed (blank generates and records one)<input id="seed" type="number" min="0" max="4294967295" step="1" placeholder="Optional"></label>
         </div>
         <p class="muted">Sequence reference samples on the sequence-defined voxel grid; body reference samples using the body maps' voxel grid and geometry. poisson_disk and octree_adaptive support sequence reference only. The default is a regular lattice whose physical spacing is the resolution of the reference grid: the sequence resolution, or the body-model voxel size.</p>
@@ -1597,7 +1597,8 @@
           ['poisson_disk', 'octree_adaptive'].includes(selectedMethod)) {
         errors.push(`${selectedMethod} requires sequence reference`);
       }
-      const margin = vector('margin', 3, errors, { label: 'Margin (readout phase slice)', min: 0 });
+      const margin = value('margin').toLowerCase() === 'auto' ? 'auto'
+        : vector('margin', 3, errors, { label: 'Margin (readout phase slice, or auto)', min: 0 });
       const seedRaw = value('seed');
       const seed = seedRaw ? finiteNumber('seed', errors, {
         label: 'Seed', min: 0, max: 4294967295, integer: true
@@ -1659,8 +1660,8 @@
       const prescription = built.config.prescription;
       args.push('--num-slices', prescription.num_slices, '--slice-gap-mm', prescription.slice_gap_mm);
       const isochromats = built.config.isochromats;
-      args.push('--reference', isochromats.reference, '--method', ...isochromats.methods,
-        '--margin-mm', ...isochromats.margin_mm);
+      args.push('--reference', isochromats.reference, '--method', ...isochromats.methods);
+      if (isochromats.margin_mm !== 'auto') args.push('--margin-mm', ...isochromats.margin_mm);
       if (isochromats.seed !== null) args.push('--seed', isochromats.seed);
       for (const [name, parameter] of Object.entries(isochromats.parameters)) {
         args.push(`--${name.replace(/_/g, '-')}`, ...(Array.isArray(parameter) ? parameter : [parameter]));
@@ -3349,7 +3350,7 @@
 
       // Sampling
       if (has('reference')) setSelect('reference', one('reference'), 'Reference');
-      if (has('margin-mm')) setField('margin', take('margin-mm').join(' '));
+      setField('margin', has('margin-mm') ? take('margin-mm').join(' ') : 'auto');
       if (has('seed')) setField('seed', one('seed')); else setField('seed', '');
       const methodName = has('method') ? one('method') : 'regular';
       const method = methodDefinitions.find((item) => item.name === methodName);

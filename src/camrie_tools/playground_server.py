@@ -453,6 +453,7 @@ def create_app(page: Path = None, sequence_dir: Path = None, body_model_dir: Pat
             bm = rc.body_model
             body = BodyModel.from_files(bm.rho, bm.t1, bm.t2, bm.delta_w, units=bm.units, b0=rc.acquisition.b0)
             acquisition = pipeline._acquisition_geometry(rc, seq_params, body)
+            rc = pipeline._resolve_margin(rc, acquisition)
             iso = rc.isochromats
             iso, auto_spacing, spacing_warnings = pipeline._resolve_spacing(rc, iso, acquisition, verbose=False)
             result = sampling_diagnostics.sampling_diagnostics(

@@ -119,7 +119,7 @@ def run_pipeline(
     delta_w_path=None, units=None, b0=3.0, affine=None, isocenter_mm=None, slice_normal=None,
     rotation_deg=None, translation_mm=None, num_slices=1, slice_gap_mm=0.0,
     isochromat_reference="sequence", isochromat_method=None, method_parameters=None,
-    margin_mm=(0.0, 0.0, 0.0), seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
+    margin_mm="auto", seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
         gpu_slices=None, reconstruction="cartesian2d", apply_hamming=True, image_oversampling="remove", kspace_oversampling="retain",
     save_complex=False, save_raw=False,
     save_isochromats=False, debug=False, **unexpected,
@@ -260,6 +260,12 @@ def _preview(path, image):
     plt.close(fig)
 
 
+def _resolve_margin(rc, acquisition):
+    """``rc`` with ``margin_mm: auto`` replaced by millimetres, so that the saved configuration states what was used."""
+    margin = isochromats_module.resolve_margin_mm(rc.isochromats.margin_mm, acquisition.slice_thickness_mm)
+    return dataclasses.replace(rc, isochromats=dataclasses.replace(rc.isochromats, margin_mm=margin))
+
+
 def _resolve_spacing(rc, iso_cfg, acquisition, verbose=True):
     """Resolve ``spacing_mm: auto`` and warn about a coherent lattice that is too coarse for the sequence.
 
@@ -307,6 +313,7 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
               f"{layout['calibration_profiles']} calibration readouts not used)")
     default_geometry_sources = {"matrix": "sequence", "fov_mm": "sequence", "slice_thickness_mm": "sequence"}
     resolved_details = dict(rc.resolved or {})
+    rc = _resolve_margin(rc, acquisition)
     iso_cfg = rc.isochromats
     iso_cfg, auto_spacing, spacing_warnings = _resolve_spacing(rc, iso_cfg, acquisition)
     resolved_details["isochromat_spacing_auto"] = auto_spacing

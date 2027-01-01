@@ -149,7 +149,7 @@ dropped; T1/T2 not clipped; kept isochromat with T1 ≤ 0, T2 ≤ 0, NaN or Inf 
 
 References (`isochromats.reference`, default `sequence`):
 - **sequence**: Reference_Voxel = acquisition voxel `(dx, dy, t)` in the acquisition frame (origin at the slice center,
-  axes readout, phase, slice); with margins `margin_mm = [mr, mp, ms]` (default 0) the lattice is extended by `⌈m/d⌉`
+  axes readout, phase, slice); with margins `margin_mm = [mr, mp, ms]` (default `auto` = `[0, 0, t/2]`) the lattice is extended by `⌈m/d⌉`
   voxels per side (`⌈m/t⌉` slice layers) and each voxel is clipped to the Simulation_Domain (half extents
   `((FOVr+2mr)/2, (FOVp+2mp)/2, (t+2ms)/2)`, inclusive boundary at 1e-9 mm). Voxels are numbered readout-major,
   then phase, then slice; the number is the `cell_id`. A voxel center of the unclipped lattice is

@@ -167,7 +167,7 @@ class IsochromatsConfig:
     reference: str
     methods: Tuple[str, ...]
     parameters: Mapping[str, Any]
-    margin_mm: Tuple[float, float, float]
+    margin_mm: Any                          # (readout, phase, slice) in mm, or "auto" until the sequence is read
     seed: int
 
 
@@ -711,7 +711,11 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
     except ConfigurationError as exc:
         errors.append(f"isochromats.methods: {exc}")
     parameters = (_parameters(_default_sampling(iso), methods, reference, errors) if methods else {})
-    margin = _vector(iso.get("margin_mm", (0.0, 0.0, 0.0)), "isochromats.margin_mm", errors, minimum=0.0)
+    margin_raw = iso.get("margin_mm")
+    if margin_raw is None or (isinstance(margin_raw, str) and margin_raw.strip().lower() == "auto"):
+        margin = "auto"     # the slice thickness comes from the sequence; isochromats.resolve_margin_mm
+    else:
+        margin = _vector(margin_raw, "isochromats.margin_mm", errors, minimum=0.0)
     seed_raw = iso.get("seed")
     seed = (secrets.randbits(32) if seed_raw is None else
             _number(seed_raw, "isochromats.seed", errors, integer=True, minimum=0, maximum=2 ** 32 - 1))

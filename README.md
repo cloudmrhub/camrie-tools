@@ -227,7 +227,7 @@ implementation as the Python API. `--units-config` and YAML `--config` remain op
 | `isochromat_reference` | `sequence`; also `body` |
 | `isochromat_method` | `regular`; one name or an ordered list |
 | `method_parameters` | method-specific defaults below |
-| `margin_mm` | (0,0,0), along readout/phase/slice |
+| `margin_mm` | `auto`: (0, 0, half the slice thickness), along readout/phase/slice. A real pulse also excites some tissue just outside the slice. Give (0,0,0) for the nominal slice only |
 | `seed` | generated once and saved in resolved configuration |
 | `use_gpu` | false |
 | `cpu_percent` | 100: every core available to the process is used for slice preparation and for the Julia simulation; give a lower percentage to limit them |
@@ -320,7 +320,7 @@ Explicit CLI options override YAML, then defaults apply. `camrie run --config re
 | `body_model` | required `rho`, `t1`, `t2`; `delta_w: null`; `units` as above |
 | `acquisition` | required `sequence`; `b0: 3`. The matrix, FOV and slice thickness are read from the sequence and are not keys. |
 | `prescription` | `affine: null`, `slice_normal: [0,0,1]` without affine, `isocenter_mm: null`, `rotation_deg: null`, `translation_mm: null`, `num_slices: 1`, `slice_gap_mm: 0` |
-| `isochromats` | `reference: sequence`, `methods: [regular]`, `parameters` as above, `margin_mm: [0,0,0]`, `seed: null` generates a saved seed |
+| `isochromats` | `reference: sequence`, `methods: [regular]`, `parameters` as above, `margin_mm: auto` (half the slice thickness on each side of the slice; `[0,0,0]` = nominal slice only), `seed: null` generates a saved seed |
 | `execution` | `device: cpu`, `cpu_percent: 100`; optional `n_threads` and `parallel_slices` (null = automatic), `gpu_slices` (GPU only, default 1). The CLI options are `--cpu-percent PCT`, `--threads N`, `--parallel-slices N` and `--gpu-slices N`. The cores actually used are printed and saved under `resolved.execution_workers`. |
 | `reconstruction` | `module: cartesian2d`, `filter: hamming`, `image_oversampling: remove`, `kspace_oversampling: retain` |
 | `output` | required `dir`; `save_complex`, `save_raw`, `save_isochromats`, `debug`: false |

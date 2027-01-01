@@ -87,7 +87,7 @@ def _build_run_parser(sub: Any) -> None:
     a("--slice-gap-mm", dest="slice_gap_mm", type=float, metavar="MM", default=S,
       help="gap between slices in mm (default 0.0)")
     a("--margin-mm", dest="margin_mm", type=float, nargs=3, metavar=("R", "P", "S"), default=S,
-      help="isochromat margin around the slice in mm along readout, phase, slice (default 0 0 0)")
+      help="isochromat margin around the slice in mm along readout, phase, slice (default: 0 0 and half the slice thickness)")
     a("--reference", choices=configuration.REFERENCES, default=S,
       help="isochromat reference: the sequence voxels or the body-model voxels (default sequence)")
     a("--method", nargs="+", metavar="NAME", default=S,
