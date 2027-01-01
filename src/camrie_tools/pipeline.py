@@ -57,8 +57,17 @@ from camrie_tools.simulation import run_slice_batch, save_phantom_hdf5
 
 
 BYTES_PER_CANDIDATE = 500          # peak memory while a slice is prepared (measured about 300 B; the rest is the file write)
+BYTES_PER_ISOCHROMAT = 220         # of these, for a spacing_mm lattice beyond one slab (every point counted as tissue)
 _OUT_OF_MEMORY = "out of memory"
 _SLICE_CONTEXT: dict = {}
+
+
+def _slice_bytes(candidates: int, iso_cfg) -> int:
+    """Peak memory to prepare one slice. A spacing_mm lattice is filled in slabs and keeps only the points in tissue."""
+    if "spacing_mm" not in iso_cfg.parameters or not set(iso_cfg.methods) <= {"regular", "stratified"}:
+        return candidates * BYTES_PER_CANDIDATE
+    slab = isochromats_module.LATTICE_SLAB_POINTS
+    return min(candidates, slab) * BYTES_PER_CANDIDATE + max(candidates - slab, 0) * BYTES_PER_ISOCHROMAT
 
 
 def _set_slice_context(context: dict) -> None:
@@ -321,12 +330,12 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     estimate = isochromats_module.estimate_candidates(
         acquisition, methods=iso_cfg.methods, parameters=iso_cfg.parameters,
         margin_mm=iso_cfg.margin_mm)
-    slice_bytes = estimate * BYTES_PER_CANDIDATE if estimate else None
+    slice_bytes = _slice_bytes(estimate, iso_cfg) if estimate else None
     workers = cpu_module.resolve_workers(rc.execution, acquisition.num_slices, slice_bytes=slice_bytes)
     print(f"  CPU: {workers['threads']} simulation thread(s) and {workers['prepare_workers']} preparation worker(s) "
           f"({workers['cpus_available']} core(s) available, {workers['cpu_percent']:g}% allowed)")
     if estimate:
-        print(f"  Sampling: about {estimate:,} candidate isochromats per slice (roughly "
+        print(f"  Sampling: about {estimate:,} candidate isochromats per slice (up to "
               f"{slice_bytes / 1e9:.1f} GB of memory per slice while it is prepared)")
         memory = workers["memory_available_bytes"]
         if workers["prepare_workers_source"] == "memory":

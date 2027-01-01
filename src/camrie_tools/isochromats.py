@@ -17,7 +17,7 @@ import itertools
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -442,24 +442,35 @@ def _lattice_axis(length: float, spacing: float, lo: float, hi: float):
     return centers, np.maximum(centers - spacing / 2, -length / 2), np.minimum(centers + spacing / 2, length / 2)
 
 
-def _spacing_lattice(ctx: _Context, name: str, rng: np.random.Generator) -> _Candidates:
+LATTICE_SLAB_POINTS = 4_000_000     # lattice points held at the same time; the points in air are dropped slab by slab
+
+
+def _spacing_lattice_slabs(ctx: _Context, name: str, rng: np.random.Generator) -> Iterator[_Candidates]:
+    """The lattice in slabs along the readout axis. The slabs in order are the whole lattice, whatever the slab size."""
     s = np.asarray(ctx.params["spacing_mm"], dtype=float)
     jitter = float(ctx.params.get("jitter", 1.0))
     half = np.asarray(ctx.domain.half_extents)
     axes = [_lattice_axis(2 * h, sp, -h, h) for h, sp in zip(half, s)]
-    grids = [np.meshgrid(*[ax[i] for ax in axes], indexing="ij") for i in range(3)]
-    centers = np.stack([g.reshape(-1) for g in grids[0]], axis=1)
-    lo = np.stack([g.reshape(-1) for g in grids[1]], axis=1)
-    hi = np.stack([g.reshape(-1) for g in grids[2]], axis=1)
-    size = hi - lo
-    ok = np.all(size > 0, axis=1)
-    centers, lo, hi, size = centers[ok], lo[ok], hi[ok], size[ok]
-    if name == "stratified":
-        pos = (lo + hi) / 2.0 + jitter * (rng.random(centers.shape) - 0.5) * size
-    else:
-        pos = centers                     # the lattice point stays fixed even when its cell is clipped
-    weight = np.prod(size, axis=1)
-    return _Candidates(pos, weight, np.arange(len(weight), dtype=np.int64))
+    rows = max(LATTICE_SLAB_POINTS // max(len(axes[1][0]) * len(axes[2][0]), 1), 1)
+    first = 0
+    for start in range(0, len(axes[0][0]), rows):
+        slab = [tuple(part[start:start + rows] for part in axes[0]), axes[1], axes[2]]
+        grids = [np.meshgrid(*[ax[i] for ax in slab], indexing="ij") for i in range(3)]
+        centers, lo, hi = (np.stack([g.reshape(-1) for g in grid], axis=1) for grid in grids)
+        size = hi - lo
+        ok = np.all(size > 0, axis=1)
+        centers, lo, hi, size = centers[ok], lo[ok], hi[ok], size[ok]
+        if name == "stratified":
+            pos = (lo + hi) / 2.0 + jitter * (rng.random(centers.shape) - 0.5) * size
+        else:
+            pos = centers                 # the lattice point stays fixed even when its cell is clipped
+        weight = np.prod(size, axis=1)
+        yield _Candidates(pos, weight, np.arange(first, first + len(weight), dtype=np.int64))
+        first += len(weight)
+
+
+def _is_spacing_lattice(ctx: _Context, name: str) -> bool:
+    return name in ("regular", "stratified") and "spacing_mm" in ctx.params
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -592,8 +603,8 @@ def _generate_candidates(ctx: _Context, name: str, rng: np.random.Generator) -> 
         return _poisson(ctx, rng)
     if name == "octree_adaptive":
         return _octree(ctx, rng)
-    if name in ("regular", "stratified") and "spacing_mm" in ctx.params:
-        return _spacing_lattice(ctx, name, rng)
+    if _is_spacing_lattice(ctx, name):
+        return _concat(list(_spacing_lattice_slabs(ctx, name, rng)))
     return _per_voxel(ctx, name, rng)
 
 
@@ -754,19 +765,25 @@ def generate_isochromats(body: BodyModel, geometry: AcquisitionGeometry, k: int,
     candidate_count, candidate_weight = 0, 0.0
     for method_index, name in enumerate(methods):
         rng = np.random.default_rng([int(seed), int(k), method_index])
-        cand = _generate_candidates(ctx, name, rng)
-        if not (np.all(np.isfinite(cand.weight)) and np.all(cand.weight > 0)):
-            raise SimulationError(f"{name}: an Integration_Weight is not finite and positive")
-        candidate_count += len(cand.weight)
-        candidate_weight += float(cand.weight.sum()) / len(methods)
-        world = ctx.to_world(cand.pos)
-        values = body.evaluate(world)
-        keep = body.kept(values)
-        weight = cand.weight[keep] / (len(methods) if len(methods) > 1 else 1)
-        parts.append((cand.pos[keep], world[keep], values["rho"][keep], values["t1"][keep], values["t2"][keep],
-                      values["dw"][keep], weight, np.full(int(keep.sum()), METHOD_IDS[name], dtype=np.uint8),
-                      cand.cell[keep]))
-    cat = [np.concatenate([p[i] for p in parts]) if parts else np.zeros(0) for i in range(9)]
+        slabs = (_spacing_lattice_slabs(ctx, name, rng) if _is_spacing_lattice(ctx, name)
+                 else (_generate_candidates(ctx, name, rng),))
+        for cand in slabs:
+            if not (np.all(np.isfinite(cand.weight)) and np.all(cand.weight > 0)):
+                raise SimulationError(f"{name}: an Integration_Weight is not finite and positive")
+            candidate_count += len(cand.weight)
+            candidate_weight += float(cand.weight.sum()) / len(methods)
+            world = ctx.to_world(cand.pos)
+            values = body.evaluate(world)
+            keep = body.kept(values)
+            weight = cand.weight[keep] / (len(methods) if len(methods) > 1 else 1)
+            parts.append([cand.pos[keep], world[keep], values["rho"][keep], values["t1"][keep], values["t2"][keep],
+                          values["dw"][keep], weight, np.full(int(keep.sum()), METHOD_IDS[name], dtype=np.uint8),
+                          cand.cell[keep]])
+    cat = []
+    for i in range(9):
+        cat.append(np.concatenate([p[i] for p in parts]) if parts else np.zeros(0))
+        for p in parts:
+            p[i] = None                   # the pieces of a field are released before the next field is joined
     return IsochromatSet(cat[0].reshape(-1, 3), cat[1].reshape(-1, 3), cat[2], cat[3], cat[4], cat[5], cat[6],
                          cat[7].astype(np.uint8), cat[8].astype(np.int64),
                          {"methods": list(methods), "parameters": dict(parameters),
