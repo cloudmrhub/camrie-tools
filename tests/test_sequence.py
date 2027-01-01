@@ -481,3 +481,21 @@ def test_missing_quantities_are_rejected_naming_exactly_that_subset(missing, fil
                        "--output-dir", out])                              # CLI route
     assert status == 2 and mentioned(capsys.readouterr().err) == missing
     assert not os.path.exists(out)
+
+
+def test_derived_echo_time_is_counted_from_the_pulse_of_the_readout_not_from_the_first_dummy(tmp_path):
+    import pypulseq as pp
+
+    seq = pp.Sequence()
+    rf = pp.make_block_pulse(flip_angle=0.2, duration=1e-3, use="excitation")
+    gx = pp.make_trapezoid("x", flat_area=250.0, flat_time=3.2e-3)
+    adc = pp.make_adc(64, duration=3.2e-3, delay=gx.rise_time)
+    for repetition in range(5):                                  # three dummy pulses, two readouts
+        seq.add_block(rf)
+        seq.add_block(gx, adc) if repetition >= 3 else seq.add_block(gx)
+        seq.add_block(pp.make_delay(5e-3))
+    path = tmp_path / "dummies.seq"
+    seq.write(str(path))
+    params = read_sequence_params(str(path))
+    assert 0 < params["te_s"] < params["tr_s"]
+    assert params["te_s"] == pytest.approx(0.5e-3 + gx.rise_time + 1.6e-3, abs=2e-4)

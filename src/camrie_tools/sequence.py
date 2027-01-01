@@ -522,8 +522,8 @@ def _pulseq_encoding(path: str) -> Dict[str, Any]:
         values["te_s"] = float(definitions["TE"])
     elif excitations and adc_centers:
         later = [c for c in adc_centers if c > excitations[0]]
-        if later:
-            values["te_s"] = float(later[0] - excitations[0])
+        if later:                         # from the last pulse before the readout: dummy pulses come first
+            values["te_s"] = float(later[0] - max(c for c in excitations if c < later[0]))
             sources["te_s"] = "derived"
     result = _finish(values, sources)
     result["readout_analysis"] = readout_analysis
