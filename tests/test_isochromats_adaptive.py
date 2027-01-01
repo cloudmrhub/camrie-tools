@@ -38,10 +38,12 @@ def test_poisson_disk_is_separated_covering_and_weighted_by_voronoi_volume(half,
     size = 2 * half / n
     cells = np.stack(np.meshgrid(*[(np.arange(c) + 0.5) * s - h for c, s, h in zip(n, size, half)], indexing="ij"),
                      axis=-1).reshape(-1, 3)
-    owner = np.argmin(np.linalg.norm(cells[:, None, :] - pts[None, :, :], axis=2), axis=1)
-    expected = np.bincount(owner, minlength=len(pts)) * size.prod()
+    distance = np.linalg.norm(cells[:, None, :] - pts[None, :, :], axis=2)
+    nearest = distance <= distance.min(axis=1, keepdims=True) + 1e-9             # a cell at equal distance may go to either
+    alone = nearest & (nearest.sum(axis=1, keepdims=True) == 1)
     weights = iso.poisson_weights(pts, half, r)
-    np.testing.assert_allclose(weights, expected, rtol=1e-12)
+    assert np.all(weights >= alone.sum(axis=0) * size.prod() * (1 - 1e-12))
+    assert np.all(weights <= nearest.sum(axis=0) * size.prod() * (1 + 1e-12))
     assert np.all(weights > 0) and weights.sum() == pytest.approx(8 * half.prod(), rel=1e-12)
 
 

@@ -473,7 +473,8 @@ def poisson_points(rng: np.random.Generator, half: np.ndarray, r: float) -> np.n
     cell = r / math.sqrt(3.0)
     dims = np.maximum(np.ceil(extent / cell).astype(int), 1)
     grid = -np.ones(dims, dtype=np.int64)
-    pts: List[np.ndarray] = []
+    pts = np.empty((1024, 3))             # grown by doubling: copying all samples at every check is quadratic
+    count = 0
 
     def cell_of(p):
         return np.minimum(((p + half) / cell).astype(int), dims - 1)
@@ -485,11 +486,15 @@ def poisson_points(rng: np.random.Generator, half: np.ndarray, r: float) -> np.n
         near = near[near >= 0]
         if not len(near):
             return True
-        return bool(np.all(np.linalg.norm(np.asarray(pts)[near] - p, axis=1) >= r))
+        return bool(np.all(np.linalg.norm(pts[near] - p, axis=1) >= r))
 
     def add(p):
-        pts.append(p)
-        grid[tuple(cell_of(p))] = len(pts) - 1
+        nonlocal pts, count
+        if count == len(pts):
+            pts = np.concatenate([pts, np.empty_like(pts)])
+        pts[count] = p
+        grid[tuple(cell_of(p))] = count
+        count += 1
 
     first = rng.random(3) * extent - half
     add(first)
@@ -504,7 +509,7 @@ def poisson_points(rng: np.random.Generator, half: np.ndarray, r: float) -> np.n
             cand = origin + direction * r * (1.0 + rng.random())
             if np.all(np.abs(cand) <= half) and far_enough(cand):
                 add(cand)
-                active.append(len(pts) - 1)
+                active.append(count - 1)
                 found = True
                 break
         if not found:
@@ -516,7 +521,7 @@ def poisson_points(rng: np.random.Generator, half: np.ndarray, r: float) -> np.n
     for p in probes[rng.permutation(len(probes))]:
         if far_enough(p):
             add(p)
-    return np.asarray(pts)
+    return pts[:count].copy()
 
 
 def poisson_weights(samples: np.ndarray, half: np.ndarray, r: float) -> np.ndarray:
