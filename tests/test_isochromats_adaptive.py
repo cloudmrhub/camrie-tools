@@ -14,7 +14,7 @@ from camrie_tools import configuration as cfg
 from camrie_tools import isochromats as iso
 from isochromat_support import (HEAVY, LOW_COST, SETTINGS, TOL, assert_same_points, ball_body, local_coordinates,
                                 make_body, make_geometry, prescriptions)
-from test_geometry_prescription import angle, finite, rotation
+from test_geometry_prescription import finite
 from test_isochromats import vdc
 
 CORNERS = np.array(list(itertools.product((-0.5, 0.5), repeat=3)))
@@ -58,7 +58,7 @@ def test_poisson_weights_of_two_points_split_the_domain_at_the_bisector():
 @given(case=prescriptions(max_n=3, max_slices=1), r=st.floats(1.0, 2.5, **finite), seed=st.integers(0, 1000))
 def test_poisson_disk_through_the_framework_tiles_the_domain_with_its_weights(case, r, seed):
     g, center = case
-    pos, weight, cell = iso.generate_candidates(make_body(center=center), g, 0, reference="sequence",
+    pos, weight, cell = iso.generate_candidates(make_body(center=center), g, 0,
                                                 method="poisson_disk", parameters={"min_distance_mm": r}, seed=seed)
     assert weight.sum() == pytest.approx(
         g.matrix[1] * g.matrix[0] * g.voxel_mm[0] * g.voxel_mm[1] * g.slice_thickness_mm, rel=1e-9)
@@ -125,7 +125,7 @@ def test_a_voxel_is_refined_exactly_when_its_criterion_exceeds_the_threshold(rad
                                                                             seed):
     g, body = adaptive_setup(radius)
     parameters = {"base_samples": base, "refined_samples": refined, "refine_threshold": threshold}
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="sequence", method=method, parameters=parameters,
+    pos, weight, cell = iso.generate_candidates(body, g, 0, method=method, parameters=parameters,
                                                 seed=seed)
     lo, hi = voxel_boxes(g)
     if method == "importance_grad":
@@ -164,7 +164,7 @@ def test_a_uniform_body_is_never_refined(rho0, base, refined, method):
     body = make_body(np.full((22, 22, 22), rho0))
     parameters = (cfg.default_method_parameters((method,)) | {"base_samples": base, "refined_samples": refined}
                   if method != "octree_adaptive" else {"max_cell_mm": 2.0, "min_cell_mm": 0.25, "refine_threshold": 0.01})
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="sequence", method=method, parameters=parameters)
+    pos, weight, cell = iso.generate_candidates(body, g, 0, method=method, parameters=parameters)
     expected = 12 * base if method != "octree_adaptive" else 12                  # one leaf per 2 mm root cell
     assert len(pos) == expected                                                  # no forced increase of the count
 
@@ -174,7 +174,7 @@ def test_a_uniform_body_is_never_refined(rho0, base, refined, method):
 @given(radius=st.floats(1.5, 6.0, **finite), n=st.integers(2, 40))
 def test_boundary_voxels_get_the_stencil_and_keep_their_volume(radius, n):
     g, body = adaptive_setup(radius)
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="sequence",
+    pos, weight, cell = iso.generate_candidates(body, g, 0,
                                                 method="voxel_center_boundary_refine",
                                                 parameters={"boundary_samples": n})
     lo, hi = voxel_boxes(g)
@@ -217,7 +217,7 @@ def test_octree_leaves_tile_the_domain_and_obey_the_split_rule(e0, nxy, nz, min_
     body = ball_body(radius, shape=(40, 40, 40), spacing=0.5)
     e_min = e0 / min_ratio
     pos, weight, depth = iso.generate_candidates(
-        body, g, 0, reference="sequence", method="octree_adaptive",
+        body, g, 0, method="octree_adaptive",
         parameters={"max_cell_mm": e0, "min_cell_mm": e_min, "refine_threshold": threshold})
     edge = e0 / 2.0 ** depth
     half = np.array([nxy[0] * e0, nxy[1] * e0, nz * e0]) / 2
@@ -243,7 +243,7 @@ def test_octree_leaves_tile_the_domain_and_obey_the_split_rule(e0, nxy, nz, min_
 def test_octree_clips_root_cells_that_do_not_fit_the_domain(radius, e0, threshold):
     g = make_geometry(3, 2, 2.5, 2.5, 3.0)                                       # 7.5 x 5 x 3 mm: not multiples of e0
     pos, weight, depth = iso.generate_candidates(
-        ball_body(radius, shape=(40, 40, 40), spacing=0.5), g, 0, reference="sequence", method="octree_adaptive",
+        ball_body(radius, shape=(40, 40, 40), spacing=0.5), g, 0, method="octree_adaptive",
         parameters={"max_cell_mm": e0, "min_cell_mm": 0.5, "refine_threshold": threshold})
     assert np.all(weight > 0) and weight.sum() == pytest.approx(7.5 * 5.0 * 3.0, rel=1e-9)
     assert np.all(np.abs(pos) <= np.array([3.75, 2.5, 1.5]) + TOL)               # clipped centroids stay inside
@@ -306,7 +306,7 @@ def test_every_method_has_three_settings_that_pass_validation():
 def test_every_method_conserves_the_domain_volume_and_the_magnetization(case, rho0, method, setting, margin, seed):
     g, center = case
     body = make_body(np.full((22, 22, 22), rho0), center=center)                # positive, uniform, covering the domain
-    s = iso.generate_isochromats(body, g, 0, reference="sequence", methods=[method],
+    s = iso.generate_isochromats(body, g, 0, methods=[method],
                                  parameters=fitted(THREE_SETTINGS[method][setting], g, margin), margin_mm=margin,
                                  seed=seed)
     volume = domain_volume(g, margin)
@@ -332,7 +332,7 @@ def test_a_method_list_conserves_volume_with_every_weight_divided_by_k(case, rho
         parameters.update(THREE_SETTINGS[m][1])
     parameters.pop("spacing_mm", None)
     body = make_body(np.full((22, 22, 22), rho0), center=center)
-    s = iso.generate_isochromats(body, g, 0, reference="sequence", methods=methods, parameters=fitted(parameters, g),
+    s = iso.generate_isochromats(body, g, 0, methods=methods, parameters=fitted(parameters, g),
                                  seed=3)
     volume = domain_volume(g)
     assert s.weight_mm3.sum() == pytest.approx(volume, rel=1e-9)
@@ -348,47 +348,11 @@ def test_masking_removes_volume_but_never_rescales_what_is_kept(case, radius, me
     g, center = case
     body = ball_body(radius, center=center)
     parameters = fitted(LOW_COST[method], g)
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="sequence", method=method, parameters=parameters,
+    pos, weight, cell = iso.generate_candidates(body, g, 0, method=method, parameters=parameters,
                                                 seed=1)
-    kept = iso.generate_isochromats(body, g, 0, reference="sequence", methods=[method], parameters=parameters, seed=1)
+    kept = iso.generate_isochromats(body, g, 0, methods=[method], parameters=parameters, seed=1)
     assert weight.sum() == pytest.approx(domain_volume(g), rel=1e-9)
     assert kept.weight_mm3.sum() <= weight.sum() * (1 + 1e-12)                  # volume only leaves with the masked points
     inside = body.evaluate(g.acquisition_to_world(pos, 0))["rho"] > 0
     np.testing.assert_allclose(np.sort(kept.weight_mm3), np.sort(weight[inside]), rtol=1e-12)   # unchanged, not renormalised
 
-
-# Feature: camrie-v2, Property 15: Weights are positive volumes that conserve volume and magnetization
-@HEAVY
-@given(angles=st.tuples(*[angle] * 3), body_angles=st.tuples(*[angle] * 3), level=st.integers(0, 2))
-def test_body_reference_volume_converges_at_an_oblique_boundary(angles, body_angles, level):
-    d = 1.0 / 2 ** level                                                       # native body voxel 1, 1/2, 1/4 mm
-    a, b, c = 4.0, 4.0, 2.0
-    g = make_geometry(2, 2, 2.0, 2.0, c, rotation(*angles)[:, 2])
-    n = int(math.ceil(12.0 / d))
-    body = make_body(shape=(n, n, n), spacing=d, R=rotation(*body_angles))
-    pos, weight, _ = iso.generate_candidates(body, g, 0, reference="body", method="regular",
-                                             parameters={"subdivisions": (1, 1, 1)})
-    r = math.sqrt(3.0) * d / 2.0                                               # circumradius of a native voxel
-    surface, edges = 2 * (a * b + b * c + a * c), a + b + c
-    bound = surface * r + math.pi * edges * r ** 2 + 4 * math.pi / 3 * r ** 3  # Steiner bound for |sum w - V|
-    assert abs(weight.sum() - a * b * c) <= bound + 1e-9
-    assert np.allclose(weight, d ** 3)
-    if level == 2:
-        assert abs(weight.sum() - a * b * c) / (a * b * c) < 0.2               # the error shrinks with the voxel size
-
-
-# Feature: camrie-v2, Property 15: Weights are positive volumes that conserve volume and magnetization
-@HEAVY
-@given(method=st.sampled_from(["regular", "stratified", "random", "halton", "sobol", "sobol_rotated",
-                               "voxel_center_boundary_refine", "adaptive_edge", "adaptive_rho", "importance_grad"]),
-       angles=st.tuples(*[angle] * 3), seed=st.integers(0, 50))
-def test_body_reference_methods_never_exceed_the_volume_of_a_body_voxel(method, angles, seed):
-    g = make_geometry(2, 2, 2.0, 2.0, 2.0, rotation(*angles)[:, 2])
-    body = ball_body(3.0, shape=(10, 10, 10), spacing=1.0)
-    parameters = {k: v for k, v in LOW_COST[method].items()}
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="body", method=method, parameters=parameters,
-                                                seed=seed)
-    assert np.all(weight > 0)
-    per_voxel = np.bincount(cell, weights=weight)
-    assert per_voxel.max() <= 1.0 + 1e-9                                       # a 1 mm^3 body voxel is never over-counted
-    assert np.all(np.abs(pos) <= np.array([2.0, 2.0, 1.0]) + TOL)

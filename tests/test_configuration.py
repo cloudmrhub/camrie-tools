@@ -85,7 +85,7 @@ def test_method_normalization_preserves_order(data, files):
     if len(names) == 1:
         assert cfg.normalize_isochromat_methods(spelled[0]) == tuple(names)
     kwargs = data.draw(valid_kwargs(files))
-    kwargs.update(isochromat_method=spelled, isochromat_reference="sequence", method_parameters={})
+    kwargs.update(isochromat_method=spelled, method_parameters={})
     assert cfg.resolve(cfg.raw_from_api(**kwargs), "api").isochromats.methods == tuple(names)
 
 

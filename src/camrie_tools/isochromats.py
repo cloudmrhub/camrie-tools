@@ -1,12 +1,12 @@
-"""Isochromat generation (v2): references, margins, the 12 Sampling_Methods, tissue values and Integration_Weights.
+"""Isochromat generation (v2): voxels, margins, the 12 Sampling_Methods, tissue values and Integration_Weights.
 
 Conventions (DESIGN_V2.md sections 2, 4, 5):
 
 * Positions are in millimetres. ``pos_acq_mm`` is the acquisition frame of a slice (readout, phase, slice) relative to the
   slice center; ``pos_world_mm`` is LPS. They are related by ``q = Rᵀ(w − c_k)`` (``AcquisitionGeometry``).
-* A Reference_Voxel is an acquisition voxel (``sequence`` reference, clipped to the Simulation_Domain) or a body voxel
-  (``body`` reference). Every per-voxel method draws points ``u`` in the unit cube of the voxel and maps them with the
-  voxel's affine map ``p = origin + M u``; the Integration_Weight of a point is the volume of the region it represents.
+* The voxels are those of the sequence, clipped to the Simulation_Domain; the body model is interpolated at the points.
+  Every per-voxel method draws points ``u`` in the unit cube of the voxel and maps them with the voxel's affine map
+  ``p = origin + M u``; the Integration_Weight of a point is the volume of the region it represents.
 * Weights are never renormalised: tissue masking removes isochromats (own interpolated rho <= 0) and their weight with them.
 * ``rng = default_rng([seed, slice_index, method_index])`` makes the result independent of threads and ``parallel_slices``.
 """
@@ -85,12 +85,11 @@ class _Candidates:
 
 @dataclass
 class _Voxels:
-    """Reference voxels: unit-cube point ``u`` maps to ``origin + M @ u`` (acquisition frame)."""
+    """Sequence voxels: unit-cube point ``u`` maps to ``origin + M @ u`` (acquisition frame)."""
 
     origin: np.ndarray          # (n, 3)
     M: np.ndarray               # (n, 3, 3)
-    volume: np.ndarray          # (n,) mm^3 (clipped volume for the sequence reference)
-    test_domain: bool           # body reference: keep or discard every point individually
+    volume: np.ndarray          # (n,) mm^3 (clipped volume)
 
     def __len__(self) -> int:
         return len(self.origin)
@@ -105,7 +104,6 @@ class _Context:
     geometry: AcquisitionGeometry
     k: int
     domain: SimulationDomain
-    reference: str
     params: Mapping[str, Any]
     margin_mm: Tuple[float, float, float]
     _max_cache: Dict[str, float] = field(default_factory=dict)
@@ -125,10 +123,10 @@ class _Context:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Reference voxels
+# Voxels
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _sequence_voxels(ctx: _Context) -> _Voxels:
+def _voxels(ctx: _Context) -> _Voxels:
     """Acquisition lattice extended by ceil(margin/d) voxels per side; every voxel clipped to the Simulation_Domain."""
     g = ctx.geometry
     (dx, dy), t = g.voxel_mm, g.slice_thickness_mm
@@ -148,40 +146,13 @@ def _sequence_voxels(ctx: _Context) -> _Voxels:
     size = hi - lo
     M = np.zeros((len(lo), 3, 3))
     M[:, [0, 1, 2], [0, 1, 2]] = size
-    return _Voxels(lo, M, np.prod(size, axis=1), test_domain=False)
-
-
-def _body_voxels(ctx: _Context) -> _Voxels:
-    """Body voxels (rho grid) whose parallelepiped may meet the domain. Centers do not depend on the acquisition rotation."""
-    A = ctx.body.rho.affine_lps
-    nk, nj, ni = ctx.body.rho.data.shape
-    half = np.asarray(ctx.domain.half_extents)
-    corners = np.array(list(itertools.product(*[(-h, h) for h in half])))
-    index = (np.linalg.inv(A) @ np.c_[ctx.to_world(corners), np.ones(8)].T).T[:, :3]
-    lo = np.maximum(np.floor(index.min(axis=0) - 1.0), 0).astype(int)
-    hi = np.minimum(np.ceil(index.max(axis=0) + 1.0), [ni - 1, nj - 1, nk - 1]).astype(int)
-    if np.any(hi < lo):
-        return _Voxels(np.zeros((0, 3)), np.zeros((0, 3, 3)), np.zeros(0), True)
-    grids = np.meshgrid(*[np.arange(l, h + 1) for l, h in zip(lo, hi)], indexing="ij")
-    idx = np.stack(grids, axis=-1).reshape(-1, 3).astype(float)          # (i, j, k)
-    R = ctx.geometry.rotation()
-    M = R.T @ A[:3, :3]
-    corner_world = (A @ np.c_[idx - 0.5, np.ones(len(idx))].T).T[:, :3]  # voxel corner at index - 1/2
-    origin = ctx.to_acq(corner_world)
-    return _Voxels(origin, np.broadcast_to(M, (len(idx), 3, 3)), np.full(len(idx), abs(np.linalg.det(M))), True)
-
-
-def _voxels(ctx: _Context) -> _Voxels:
-    return _sequence_voxels(ctx) if ctx.reference == "sequence" else _body_voxels(ctx)
+    return _Voxels(lo, M, np.prod(size, axis=1))
 
 
 def _emit(ctx: _Context, vox: _Voxels, vi: np.ndarray, u: np.ndarray, wfrac: np.ndarray) -> _Candidates:
-    """Map unit-cube points of voxels ``vi`` into the acquisition frame; body points are kept individually."""
+    """Map unit-cube points of voxels ``vi`` into the acquisition frame."""
     pos = vox.map(vi, u)
     weight = vox.volume[vi] * wfrac
-    if vox.test_domain:
-        keep = ctx.domain.contains(pos)
-        pos, weight, vi = pos[keep], weight[keep], vi[keep]
     return _Candidates(pos, weight, vi.astype(np.int64))
 
 
@@ -370,7 +341,7 @@ def gradient_criterion(ctx: _Context, origin: np.ndarray, M: np.ndarray) -> np.n
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Methods: per reference voxel
+# Methods: per voxel
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _equal_count(vox: _Voxels, patterns: np.ndarray, wfrac: float, per_voxel_u: Optional[np.ndarray] = None):
@@ -474,22 +445,8 @@ def _lattice_axis(length: float, spacing: float, lo: float, hi: float):
 def _spacing_lattice(ctx: _Context, name: str, rng: np.random.Generator) -> _Candidates:
     s = np.asarray(ctx.params["spacing_mm"], dtype=float)
     jitter = float(ctx.params.get("jitter", 1.0))
-    if ctx.reference == "sequence":
-        half = np.asarray(ctx.domain.half_extents)
-        axes = [_lattice_axis(2 * h, sp, -h, h) for h, sp in zip(half, s)]
-        factor = 1.0
-    else:
-        A = ctx.body.rho.affine_lps
-        nk, nj, ni = ctx.body.rho.data.shape
-        d = np.linalg.norm(A[:3, :3], axis=0)
-        length = np.array([ni, nj, nk]) * d
-        center_index = (np.array([ni, nj, nk]) - 1) / 2.0
-        half = np.asarray(ctx.domain.half_extents)
-        corners = np.array(list(itertools.product(*[(-h, h) for h in half])))
-        index = (np.linalg.inv(A) @ np.c_[ctx.to_world(corners), np.ones(8)].T).T[:, :3]
-        coord = (index - center_index) * d
-        axes = [_lattice_axis(length[a], s[a], coord[:, a].min() - s[a], coord[:, a].max() + s[a]) for a in range(3)]
-        factor = abs(np.linalg.det(A[:3, :3])) / float(np.prod(d))
+    half = np.asarray(ctx.domain.half_extents)
+    axes = [_lattice_axis(2 * h, sp, -h, h) for h, sp in zip(half, s)]
     grids = [np.meshgrid(*[ax[i] for ax in axes], indexing="ij") for i in range(3)]
     centers = np.stack([g.reshape(-1) for g in grids[0]], axis=1)
     lo = np.stack([g.reshape(-1) for g in grids[1]], axis=1)
@@ -501,12 +458,7 @@ def _spacing_lattice(ctx: _Context, name: str, rng: np.random.Generator) -> _Can
         pos = (lo + hi) / 2.0 + jitter * (rng.random(centers.shape) - 0.5) * size
     else:
         pos = centers                     # the lattice point stays fixed even when its cell is clipped
-    weight = np.prod(size, axis=1) * factor
-    if ctx.reference == "body":
-        index = center_index + pos / d
-        pos = ctx.to_acq((A @ np.c_[index, np.ones(len(index))].T).T[:, :3])
-        keep = ctx.domain.contains(pos)
-        pos, weight = pos[keep], weight[keep]
+    weight = np.prod(size, axis=1)
     return _Candidates(pos, weight, np.arange(len(weight), dtype=np.int64))
 
 
@@ -782,7 +734,7 @@ def check_parameters_fit(parameters: Mapping[str, Any], domain_extents: Sequence
         raise ConfigurationError("; ".join(problems))
 
 
-def generate_isochromats(body: BodyModel, geometry: AcquisitionGeometry, k: int, *, reference: str,
+def generate_isochromats(body: BodyModel, geometry: AcquisitionGeometry, k: int, *,
                          methods: Sequence[str], parameters: Mapping[str, Any],
                          margin_mm: Sequence[float] = (0.0, 0.0, 0.0), seed: int = 0) -> IsochromatSet:
     """Isochromats of slice ``k``: candidates of every method, tissue evaluated at each own position, own rho > 0 kept.
@@ -790,10 +742,8 @@ def generate_isochromats(body: BodyModel, geometry: AcquisitionGeometry, k: int,
     A list of K >= 2 methods concatenates the K sets with every weight multiplied by 1/K, so the total volume and the total
     magnetization are conserved. Raises SimulationError (before any simulation) for non-finite or non-positive tissue.
     """
-    if reference == "body" and any(m in ("poisson_disk", "octree_adaptive") for m in methods):
-        raise ConfigurationError("poisson_disk and octree_adaptive support only reference 'sequence'")
     domain = SimulationDomain.for_slice(geometry, k, tuple(margin_mm))
-    ctx = _Context(body, geometry, k, domain, reference, parameters, tuple(float(m) for m in margin_mm))
+    ctx = _Context(body, geometry, k, domain, parameters, tuple(float(m) for m in margin_mm))
     check_parameters_fit(parameters, [2 * h for h in domain.half_extents])
     parts = []
     candidate_count, candidate_weight = 0, 0.0
@@ -814,13 +764,13 @@ def generate_isochromats(body: BodyModel, geometry: AcquisitionGeometry, k: int,
     cat = [np.concatenate([p[i] for p in parts]) if parts else np.zeros(0) for i in range(9)]
     return IsochromatSet(cat[0].reshape(-1, 3), cat[1].reshape(-1, 3), cat[2], cat[3], cat[4], cat[5], cat[6],
                          cat[7].astype(np.uint8), cat[8].astype(np.int64),
-                         {"reference": reference, "methods": list(methods), "parameters": dict(parameters),
+                         {"methods": list(methods), "parameters": dict(parameters),
                           "seed": int(seed), "slice_index": int(k), "margin_mm": list(margin_mm),
                           "candidate_count": candidate_count, "candidate_weight_mm3": candidate_weight})
 
 
-def estimate_candidates(body: BodyModel, geometry: AcquisitionGeometry, *, reference: str, methods: Sequence[str],
-                        parameters: Mapping[str, Any], margin_mm: Sequence[float] = (0.0, 0.0, 0.0)) -> Optional[int]:
+def estimate_candidates(geometry: AcquisitionGeometry, *, methods: Sequence[str], parameters: Mapping[str, Any],
+                        margin_mm: Sequence[float] = (0.0, 0.0, 0.0)) -> Optional[int]:
     """Approximate number of candidates one slice generates before tissue masking (used to plan memory).
 
     Known for the regular and stratified lattices and the per-voxel methods; ``None`` for the adaptive ones, whose
@@ -830,12 +780,9 @@ def estimate_candidates(body: BodyModel, geometry: AcquisitionGeometry, *, refer
         return None                       # the spacing is chosen from the sequence by resolve_auto_spacing
     domain = SimulationDomain.for_slice(geometry, 0, tuple(float(m) for m in margin_mm))
     extent = np.array([2.0 * h for h in domain.half_extents])
-    if reference == "sequence":
-        voxel = np.array([geometry.fov_mm[0] / geometry.matrix[1], geometry.fov_mm[1] / geometry.matrix[0],
-                          geometry.slice_thickness_mm])
-        voxels = float(np.prod(np.ceil(extent / voxel - 1e-9)))
-    else:
-        voxels = domain.volume / abs(float(np.linalg.det(body.rho.affine_lps[:3, :3])))
+    voxel = np.array([geometry.fov_mm[0] / geometry.matrix[1], geometry.fov_mm[1] / geometry.matrix[0],
+                      geometry.slice_thickness_mm])
+    voxels = float(np.prod(np.ceil(extent / voxel - 1e-9)))
     total = 0.0
     for name in methods:
         if name in ("regular", "stratified") and "spacing_mm" in parameters:
@@ -849,12 +796,12 @@ def estimate_candidates(body: BodyModel, geometry: AcquisitionGeometry, *, refer
     return int(total)
 
 
-def generate_candidates(body: BodyModel, geometry: AcquisitionGeometry, k: int, *, reference: str, method: str,
+def generate_candidates(body: BodyModel, geometry: AcquisitionGeometry, k: int, *, method: str,
                         parameters: Mapping[str, Any], margin_mm: Sequence[float] = (0.0, 0.0, 0.0), seed: int = 0,
                         method_index: int = 0) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Candidates of one method before tissue masking: ``(pos_acq_mm, weight_mm3, cell_id)`` (used by tests and tools)."""
     domain = SimulationDomain.for_slice(geometry, k, tuple(margin_mm))
-    ctx = _Context(body, geometry, k, domain, reference, parameters, tuple(float(m) for m in margin_mm))
+    ctx = _Context(body, geometry, k, domain, parameters, tuple(float(m) for m in margin_mm))
     cand = _generate_candidates(ctx, method, np.random.default_rng([int(seed), int(k), method_index]))
     return cand.pos, cand.weight, cand.cell
 

@@ -457,7 +457,7 @@ def create_app(page: Path = None, sequence_dir: Path = None, body_model_dir: Pat
             iso = rc.isochromats
             iso, auto_spacing, spacing_warnings = pipeline._resolve_spacing(rc, iso, acquisition, verbose=False)
             result = sampling_diagnostics.sampling_diagnostics(
-                body, acquisition, reference=iso.reference, methods=iso.methods, parameters=iso.parameters,
+                body, acquisition, methods=iso.methods, parameters=iso.parameters,
                 margin_mm=iso.margin_mm, seed=iso.seed, slices=None)
             result["spacing_auto"], result["spacing_warnings"] = auto_spacing, spacing_warnings
             return jsonify(result)

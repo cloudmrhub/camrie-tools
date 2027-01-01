@@ -33,7 +33,6 @@ SAMPLING_METHODS = (
 
 DEFAULT_SAMPLING_METHOD = "regular"
 
-REFERENCES = ("sequence", "body")
 FILTERS = ("hamming", "none")
 OVERSAMPLING_CHOICES = ("retain", "remove")
 DEVICES = ("cpu", "gpu")
@@ -74,7 +73,6 @@ LEGACY_PARAMETERS: Mapping[str, Optional[str]] = {
     "use_hdf5": None,
     "final_nifti_path": "output_dir",
 }
-LEGACY_REFERENCES = ("hybrid", "uniform", "uniform_grid")
 
 # method -> parameters it uses; shared parameter defaults
 _COUNT = ("samples_per_voxel",)
@@ -120,7 +118,6 @@ _PARAMETER_RANGES: Mapping[str, Tuple[str, float, float, bool]] = {
     "max_cell_mm": ("float", 0.0, 64.0, False),
     "min_cell_mm": ("float", 0.0, 64.0, False),
 }
-BODY_REFERENCE_UNSUPPORTED = ("poisson_disk", "octree_adaptive")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -164,7 +161,6 @@ class PrescriptionConfig:
 
 @dataclass(frozen=True)
 class IsochromatsConfig:
-    reference: str
     methods: Tuple[str, ...]
     parameters: Mapping[str, Any]
     margin_mm: Any                          # (readout, phase, slice) in mm, or "auto" until the sequence is read
@@ -436,7 +432,7 @@ def _units(value: Any, errors: List[str]) -> Dict[str, str]:
     return units
 
 
-def _parameters(raw: Any, methods: Tuple[str, ...], reference: Optional[str], errors: List[str]) -> Dict[str, Any]:
+def _parameters(raw: Any, methods: Tuple[str, ...], errors: List[str]) -> Dict[str, Any]:
     name = "isochromats.parameters"
     given: Dict[str, Any] = {}
     if raw is None:
@@ -477,10 +473,6 @@ def _parameters(raw: Any, methods: Tuple[str, ...], reference: Optional[str], er
         errors.append(f"{name}: spacing_mm and subdivisions cannot be given together")
     if "auto_scale" in given and given.get("spacing_mm") != "auto":
         errors.append(f"{name}.auto_scale: only applies with spacing_mm 'auto'")
-    if reference == "body":
-        bad = [m for m in methods if m in BODY_REFERENCE_UNSUPPORTED]
-        if bad:
-            errors.append(f"isochromats.methods: {', '.join(bad)} support only reference 'sequence', not 'body'")
     resolved: Dict[str, Any] = {}
     for key in _PARAMETER_RANGES:  # fixed order
         if key not in used:
@@ -514,7 +506,7 @@ def _default_sampling(iso: Mapping[str, Any]) -> Any:
 
 def default_method_parameters(methods: Tuple[str, ...]) -> Dict[str, Any]:
     """The parameter defaults of the given (already normalised) methods."""
-    return _parameters({}, tuple(methods), None, [])
+    return _parameters({}, tuple(methods), [])
 
 
 def _sequence_checks(sequence, errors: List[str]) -> Optional[Dict[str, Any]]:
@@ -698,19 +690,12 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
     if affine is not None and sequence is not None and num_slices is not None and gap is not None:
         _affine_checks(affine, normal, isocenter, gap, num_slices, encoded, errors)
 
-    reference_raw = iso.get("reference", "sequence")
-    if isinstance(reference_raw, str) and reference_raw.strip().lower() in LEGACY_REFERENCES:
-        errors.append(f"isochromats.reference: reference {reference_raw!r} was removed in CAMRIE v2; "
-                      "use 'sequence' or 'body'")
-        reference = None
-    else:
-        reference = _choice(reference_raw, "isochromats.reference", REFERENCES, errors)
     methods: Tuple[str, ...] = ()
     try:
         methods = normalize_isochromat_methods(iso.get("methods", DEFAULT_SAMPLING_METHOD))
     except ConfigurationError as exc:
         errors.append(f"isochromats.methods: {exc}")
-    parameters = (_parameters(_default_sampling(iso), methods, reference, errors) if methods else {})
+    parameters = (_parameters(_default_sampling(iso), methods, errors) if methods else {})
     margin_raw = iso.get("margin_mm")
     if margin_raw is None or (isinstance(margin_raw, str) and margin_raw.strip().lower() == "auto"):
         margin = "auto"     # the slice thickness comes from the sequence; isochromats.resolve_margin_mm
@@ -755,7 +740,7 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
         body_model=BodyModelConfig(rho, t1, t2, delta_w, units),
         acquisition=AcquisitionConfig(sequence, b0),
         prescription=PrescriptionConfig(affine, normal, isocenter, rotation, translation, num_slices, gap),
-        isochromats=IsochromatsConfig(reference, methods, parameters, margin, seed),
+        isochromats=IsochromatsConfig(methods, parameters, margin, seed),
         execution=ExecutionConfig(device, n_threads, parallel, cpu_percent, gpu_slices),
         reconstruction=ReconstructionConfig(module, filt, image_oversampling, kspace_oversampling),
         output=OutputConfig(out_dir, **flags),
@@ -777,7 +762,7 @@ API_KEYWORDS: Mapping[str, Tuple[str, str]] = {
     "slice_normal": ("prescription", "slice_normal"), "rotation_deg": ("prescription", "rotation_deg"),
     "translation_mm": ("prescription", "translation_mm"), "num_slices": ("prescription", "num_slices"),
     "slice_gap_mm": ("prescription", "slice_gap_mm"),
-    "isochromat_reference": ("isochromats", "reference"), "isochromat_method": ("isochromats", "methods"),
+    "isochromat_method": ("isochromats", "methods"),
     "method_parameters": ("isochromats", "parameters"), "margin_mm": ("isochromats", "margin_mm"),
     "seed": ("isochromats", "seed"),
     "n_threads": ("execution", "n_threads"), "parallel_slices": ("execution", "parallel_slices"),

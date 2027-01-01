@@ -30,7 +30,7 @@ _OPTION_FIELDS: Mapping[str, Any] = {
     "rotation_deg": ("prescription", "rotation_deg"),
     "translation_mm": ("prescription", "translation_mm"),
     "num_slices": ("prescription", "num_slices"), "slice_gap_mm": ("prescription", "slice_gap_mm"),
-    "margin_mm": ("isochromats", "margin_mm"), "reference": ("isochromats", "reference"),
+    "margin_mm": ("isochromats", "margin_mm"),
     "method": ("isochromats", "methods"), "seed": ("isochromats", "seed"),
     "threads": ("execution", "n_threads"), "parallel_slices": ("execution", "parallel_slices"),
     "cpu_percent": ("execution", "cpu_percent"), "gpu_slices": ("execution", "gpu_slices"),
@@ -88,8 +88,6 @@ def _build_run_parser(sub: Any) -> None:
       help="gap between slices in mm (default 0.0)")
     a("--margin-mm", dest="margin_mm", type=float, nargs=3, metavar=("R", "P", "S"), default=S,
       help="isochromat margin around the slice in mm along readout, phase, slice (default: 0 0 and half the slice thickness)")
-    a("--reference", choices=configuration.REFERENCES, default=S,
-      help="isochromat reference: the sequence voxels or the body-model voxels (default sequence)")
     a("--method", nargs="+", metavar="NAME", default=S,
       help="sampling method(s), one of: " + ", ".join(configuration.SAMPLING_METHODS) + " (default regular)")
     a("--subdivisions", type=int, nargs=3, metavar=("A", "B", "C"), default=S,

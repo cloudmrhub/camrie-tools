@@ -145,24 +145,17 @@ missing T2 is an error (no 1000 fill). Body-model meter heuristic kept (`max|spa
 Tissue rules: outside extent → dropped (Δω 0); kept iff own interpolated rho > 0 (no voxel masking); rho < 0 → 0 and
 dropped; T1/T2 not clipped; kept isochromat with T1 ≤ 0, T2 ≤ 0, NaN or Inf → error naming the map.
 
-## 4. Isochromat methods and references — v2
+## 4. Isochromat methods — v2
 
-References (`isochromats.reference`, default `sequence`):
-- **sequence**: Reference_Voxel = acquisition voxel `(dx, dy, t)` in the acquisition frame (origin at the slice center,
+The isochromats are placed on the voxels of the sequence; the body model is interpolated at their positions. (A second option, the
+voxels of the body model, was removed on 2027-01-01.)
+- Voxel = acquisition voxel `(dx, dy, t)` in the acquisition frame (origin at the slice center,
   axes readout, phase, slice); with margins `margin_mm = [mr, mp, ms]` (default `auto` = `[0, 0, t/2]`) the lattice is extended by `⌈m/d⌉`
   voxels per side (`⌈m/t⌉` slice layers) and each voxel is clipped to the Simulation_Domain (half extents
   `((FOVr+2mr)/2, (FOVp+2mp)/2, (t+2ms)/2)`, inclusive boundary at 1e-9 mm). Voxels are numbered readout-major,
   then phase, then slice; the number is the `cell_id`. A voxel center of the unclipped lattice is
   `((i−(Nx−1)/2)dx, (j−(Ny−1)/2)dy, 0)`, so `regular [1,1,1]` with margin 0 places exactly `Nx·Ny` isochromats on the
   voxel centers.
-- **body**: Reference_Voxel = native body voxel of the rho map (the parallelepiped of the body affine, `w = |det A₃|/N_v`
-  per sub-position). Voxel centers come from the body affine, so they do not depend on the acquisition rotation;
-  sub-positions are generated in body voxel space, mapped to the acquisition frame with `M = Rᵀ A₃` and each
-  tested individually against the domain (kept iff inside, boundary inclusive). The retained volume is therefore the
-  number of retained sub-positions times their volume, a discrete approximation of the domain volume with an error bounded
-  by the Steiner volume of a shell of width √3 d/2 (tested, Property 15). `spacing_mm` uses a fixed lattice of the
-  native axes anchored at the body grid center with cells clipped to the body extent. `poisson_disk` and `octree_adaptive`
-  are rejected with `reference: body`.
 
 Randomness: `rng = np.random.default_rng([seed, slice_index, method_index])`; qmc engines get `seed=rng`; seed default
 `secrets.randbits(32)`, always recorded. Positions depend only on body model, geometry, method parameters and seed.
@@ -195,14 +188,13 @@ The v2 default (`regular [1,1,1]`) is not numerically equal to v1 sampling.
 - Every isochromat carries `weight_mm3 > 0`. Sequence per-voxel methods: `w = V_c/N_v` (clipped voxel volume over its
   sample count). Cell methods (`regular`/`stratified` with spacing, `octree_adaptive`): `w = V_c`. `poisson_disk`:
   discrete Voronoi volume (lattice r/2, cKDTree). `voxel_center_boundary_refine`: deterministic within-cell Voronoi
-  quadrature summing to the cell volume. Body reference: `w = V_body/N_v`, no renormalisation.
-- Before masking, sequence-reference weights sum to the domain volume (floating point, tested for all 12 methods, three
+  quadrature summing to the cell volume.
+- Before masking, the weights sum to the domain volume (floating point, tested for all 12 methods, three
   settings each, with margins and method lists). After masking only retained tissue counts; surviving samples are never
-  renormalised (the retained weights equal the unmasked weights of the retained points). Body-reference conservation is
-  approximate at oblique or partial boundaries (the sampled volume is `N_retained · V_sub`, Steiner-bounded).
+  renormalised (the retained weights equal the unmasked weights of the retained points).
 - **M0 = ρ·w is applied exactly once**, when the phantom HDF5 `rho` field is written (`write_phantom_arrays` in
   `isochromats.py`, stored by `simulation.save_phantom_hdf5`); `IsochromatSet.rho` stays the proton-density fraction.
-  For a uniform body the phantom sums to `ρ·V`, so v2 images carry the factor of the reference voxel volume relative to
+  For a uniform body the phantom sums to `ρ·V`, so v2 images carry the factor of the voxel volume relative to
   v1 (`2.34375² · 5 = 27.466` in the four representative cases, measured). That is a deliberate scientific change.
 - The Simulation_Domain and the Voronoi lattices use the same acquisition frame as the phantom (metres in the file).
 
@@ -280,8 +272,6 @@ The v2 default (`regular [1,1,1]`) is not numerically equal to v1 sampling.
   (kz-encoded), native multislice and echo trains are rejected by the trajectory/event capability checks.
 - Trajectory: taken from Koma's designed `get_kspace`; refocusing sign handling depends on Koma's RF-use
   classification. MTRK files the KomaInterface loader cannot read remain unrunnable (12 suite sequences).
-- Body-reference isochromats: volume conservation is approximate at the domain boundary; `poisson_disk` and
-  `octree_adaptive` support the sequence reference only.
 - Body models: meter-unit detection is a heuristic kept for historical body models.
 
 ## 9. Required KomaInterface.jl changes (not made here, R15.13)
@@ -343,7 +333,7 @@ error naming the parameter and its replacement; nothing is translated. `normaliz
 |---|---|
 | `spin_factor`, `spin_axes`, `isotropic_spin_mm` | `isochromat_method` + `method_parameters.subdivisions` / `spacing_mm` |
 | `spins_per_voxel` (additive) | `method_parameters.samples_per_voxel` (not additive, no equivalence) |
-| `spin_method`, `spin_methods`, method `source_voxel_sampling`, references `hybrid`/`uniform`/`uniform_grid` | `isochromat_method` / `isochromat_reference` |
+| `spin_method`, `spin_methods`, method `source_voxel_sampling` | `isochromat_method` |
 | `slice_padding` | `margin_mm` |
 | `t2star_factor`, `simT2s`, `t2s_path`, `t2star_path`, `b1_path`, `b1_map` | none |
 | `configure_sequence`, `output_grid`, `seq_fov_mm` | none (`fov_mm` is descriptive only) |

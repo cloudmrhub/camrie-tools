@@ -42,10 +42,10 @@ def test_only_coherent_lattices_are_flagged():
 
 def test_configuration_accepts_auto_and_rejects_other_words():
     raw = {"isochromats": {"methods": ["regular"], "parameters": {"spacing_mm": "AUTO"}}}
-    parameters = configuration._parameters(raw["isochromats"]["parameters"], ("regular",), "sequence", [])
+    parameters = configuration._parameters(raw["isochromats"]["parameters"], ("regular",), [])
     assert parameters["spacing_mm"] == "auto"
     errors = []
-    configuration._parameters({"spacing_mm": "fine"}, ("regular",), "sequence", errors)
+    configuration._parameters({"spacing_mm": "fine"}, ("regular",), errors)
     assert errors and "auto" in errors[0]
 
 
@@ -57,10 +57,10 @@ def test_auto_scale_coarsens_the_automatic_spacing_and_needs_auto():
     assert "auto_scale" not in resolved and report["auto_scale"] == [1.0, 1.0, 2.0]
     assert isochromats.aliasing_warnings(["regular"], resolved, k, VOXEL)           # k·d = 1 along the slice
     assert isochromats.aliasing_warnings(["stratified"], {**resolved, "jitter": 1.0}, k, VOXEL) == []
-    ok = configuration._parameters({"spacing_mm": "auto", "auto_scale": [1, 1, 2]}, ("stratified",), "sequence", [])
+    ok = configuration._parameters({"spacing_mm": "auto", "auto_scale": [1, 1, 2]}, ("stratified",), [])
     assert ok["auto_scale"] == (1.0, 1.0, 2.0)
     errors = []
-    configuration._parameters({"auto_scale": [1, 1, 2]}, ("regular",), "sequence", errors)
+    configuration._parameters({"auto_scale": [1, 1, 2]}, ("regular",), errors)
     assert errors and "auto" in errors[0]
 
 

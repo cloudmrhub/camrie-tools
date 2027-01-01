@@ -76,10 +76,10 @@ def _prepare_slice(k: int) -> dict:
     iso_cfg = c["iso_cfg"]
     try:
         iso = isochromats_module.generate_isochromats(
-            c["body"], c["acquisition"], k, reference=iso_cfg.reference, methods=iso_cfg.methods,
+            c["body"], c["acquisition"], k, methods=iso_cfg.methods,
             parameters=iso_cfg.parameters, margin_mm=iso_cfg.margin_mm, seed=iso_cfg.seed)
         sampling = sampling_diagnostics_module.slice_diagnostics(
-            iso, c["body"], c["acquisition"], k, reference=iso_cfg.reference, margin_mm=iso_cfg.margin_mm)
+            iso, c["acquisition"], k, margin_mm=iso_cfg.margin_mm)
         if c["save_isochromats"]:
             iso.save(os.path.join(c["out"], f"isochromats_{k:03d}.npz"))
         if len(iso) == 0:
@@ -118,7 +118,7 @@ def run_pipeline(
     *, rho_path=None, t1_path=None, t2_path=None, sequence_file=None, output_dir=None,
     delta_w_path=None, units=None, b0=3.0, affine=None, isocenter_mm=None, slice_normal=None,
     rotation_deg=None, translation_mm=None, num_slices=1, slice_gap_mm=0.0,
-    isochromat_reference="sequence", isochromat_method=None, method_parameters=None,
+    isochromat_method=None, method_parameters=None,
     margin_mm="auto", seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
         gpu_slices=None, reconstruction="cartesian2d", apply_hamming=True, image_oversampling="remove", kspace_oversampling="retain",
     save_complex=False, save_raw=False,
@@ -133,7 +133,7 @@ def run_pipeline(
         delta_w_path=delta_w_path, units=units, b0=b0, affine=affine, isocenter_mm=isocenter_mm,
         slice_normal=slice_normal, rotation_deg=rotation_deg, translation_mm=translation_mm,
         num_slices=num_slices,
-        slice_gap_mm=slice_gap_mm, isochromat_reference=isochromat_reference,
+        slice_gap_mm=slice_gap_mm,
         isochromat_method=isochromat_method, method_parameters=method_parameters, margin_mm=margin_mm, seed=seed,
         use_gpu=use_gpu, n_threads=n_threads, parallel_slices=parallel_slices, cpu_percent=cpu_percent,
                 gpu_slices=gpu_slices, reconstruction=reconstruction,
@@ -319,7 +319,7 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     resolved_details["isochromat_spacing_auto"] = auto_spacing
     # How much memory preparing one slice needs decides how many slices are prepared at the same time.
     estimate = isochromats_module.estimate_candidates(
-        body, acquisition, reference=iso_cfg.reference, methods=iso_cfg.methods, parameters=iso_cfg.parameters,
+        acquisition, methods=iso_cfg.methods, parameters=iso_cfg.parameters,
         margin_mm=iso_cfg.margin_mm)
     slice_bytes = estimate * BYTES_PER_CANDIDATE if estimate else None
     workers = cpu_module.resolve_workers(rc.execution, acquisition.num_slices, slice_bytes=slice_bytes)
@@ -414,7 +414,7 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
             prepared = [redone.get(k, (k, path)) if path is _OUT_OF_MEMORY else (k, path) for k, path in prepared]
     sampling_slices = [sampling_by_slice[k] for k in sorted(sampling_by_slice)]
     with open(os.path.join(out, "sampling_report.json"), "w") as handle:
-        json.dump({"reference": iso_cfg.reference, "methods": list(iso_cfg.methods),
+        json.dump({"methods": list(iso_cfg.methods),
                    "parameters": dict(iso_cfg.parameters), "seed": iso_cfg.seed, "margin_mm": list(iso_cfg.margin_mm),
                    "spacing_auto": auto_spacing, "warnings": spacing_warnings,
                    "slices": sampling_slices, "summary": sampling_diagnostics_module.summarize(sampling_slices)},

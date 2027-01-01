@@ -368,16 +368,10 @@
       <section id="samplingSection">
         <h2>4. Isochromat sampling</h2>
         <div class="grid">
-          <label>Reference grid
-            <select id="reference">
-              <option value="sequence">Sequence voxels</option>
-              <option value="body">Body-model voxels</option>
-            </select>
-          </label>
           <label>Margin · readout phase slice (mm), or auto<input id="margin" value="auto" title="auto: 0 0 and half the slice thickness, so the tissue that the pulse excites just outside the slice is simulated too"></label>
           <label>Random seed (blank generates and records one)<input id="seed" type="number" min="0" max="4294967295" step="1" placeholder="Optional"></label>
         </div>
-        <p class="muted">Sequence reference samples on the sequence-defined voxel grid; body reference samples using the body maps' voxel grid and geometry. poisson_disk and octree_adaptive support sequence reference only. The default is a regular lattice whose physical spacing is the resolution of the reference grid: the sequence resolution, or the body-model voxel size.</p>
+        <p class="muted">The isochromats are placed on the voxel grid of the sequence, and the body model is interpolated at their positions. Body models of any resolution can be used.</p>
         <div class="grid">
           <label class="full">Sampling method
             <select id="samplingMethod"></select>
@@ -496,7 +490,7 @@
           </div>
         </div>
         <div id="batchBodiesPanel" hidden>
-          <p class="muted">Section 2 stays as the base. With the default sampling every run uses one isochromat per voxel of its own reference grid.</p>
+          <p class="muted">Section 2 stays as the base. With the default sampling every run uses one isochromat per voxel of its own sequence.</p>
           <label class="full">Body model to append
             <select id="batchBodyAdd"><option value="">Select a body model…</option></select>
           </label>
@@ -596,23 +590,23 @@
     ]);
 
     const methodDefinitions = [
-      { name: 'regular', description: 'Evenly distributed points in every reference voxel.',       parameters: ['subdivisions', 'spacing_mm', 'auto_scale'] },
+      { name: 'regular', description: 'Evenly distributed points in every voxel.',       parameters: ['subdivisions', 'spacing_mm', 'auto_scale'] },
             { name: 'stratified', description: 'One point per subcell, randomly displaced within each subcell.', parameters: ['subdivisions', 'spacing_mm', 'auto_scale', 'jitter'] },
-      { name: 'random', description: 'Uniform random points within each reference voxel.', parameters: ['samples_per_voxel'] },
+      { name: 'random', description: 'Uniform random points within each voxel.', parameters: ['samples_per_voxel'] },
       { name: 'halton', description: 'Deterministic low-discrepancy Halton points per voxel.', parameters: ['samples_per_voxel'] },
       { name: 'sobol', description: 'Deterministic low-discrepancy Sobol points per voxel.', parameters: ['samples_per_voxel'] },
       { name: 'sobol_rotated', description: 'Sobol point sets with a random cube rotation per voxel.', parameters: ['samples_per_voxel'] },
-      { name: 'poisson_disk', description: 'Sequence-domain points separated by a minimum distance; sequence reference only.', parameters: ['min_distance_mm'] },
+      { name: 'poisson_disk', description: 'Sequence-domain points separated by a minimum distance.', parameters: ['min_distance_mm'] },
       { name: 'voxel_center_boundary_refine', description: 'One center point in interior voxels; sample boundary voxels with the configured pattern.', parameters: ['boundary_samples'] },
       { name: 'adaptive_edge', description: 'Use edge contrast to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
       { name: 'adaptive_rho', description: 'Use proton-density contrast to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
       { name: 'importance_grad', description: 'Use map-gradient magnitude to decide which voxels receive more points.', parameters: ['base_samples', 'refined_samples', 'refine_threshold'] },
-      { name: 'octree_adaptive', description: 'Recursively split sequence-domain cells according to edge contrast; sequence reference only.', parameters: ['max_cell_mm', 'min_cell_mm', 'refine_threshold'] }
+      { name: 'octree_adaptive', description: 'Recursively split sequence-domain cells according to edge contrast.', parameters: ['max_cell_mm', 'min_cell_mm', 'refine_threshold'] }
     ];
 
     const parameterDefinitions = {
       subdivisions: {
-        label: 'Subdivisions per reference voxel', vector: true, integer: true, min: 1, max: 64, defaultValue: '1 1 1',
+        label: 'Subdivisions per voxel', vector: true, integer: true, min: 1, max: 64, defaultValue: '1 1 1',
         meaning: 'Number of divisions along readout, phase, and slice axes; each resulting subcell contributes a point.',
         units: 'dimensionless counts', syntax: 'three space-separated integers: A B C', cli: '--subdivisions A B C',
         dependency: 'Alternative to spacing_mm; do not provide both.'
@@ -621,7 +615,7 @@
         label: 'Physical point spacing', vector: true, min: 0.001, max: Infinity, defaultValue: '',
         meaning: 'Requested lattice spacing along readout, phase, and slice axes. Too coarse a spacing aliases the gradient dephasing and produces ghosting (see the guide below); the word auto chooses it from the sequence.',
         units: 'mm', syntax: 'three space-separated positive numbers: X Y Z (or auto, chosen with the selector above)', cli: '--spacing-mm X Y Z  or  --spacing-mm auto',
-        dependency: 'Alternative to subdivisions; each spacing must fit its simulation-domain extent. The package itself has no independent default (subdivisions 1 1 1 are used when this is not supplied); this page fills it with the resolution of the reference grid.'
+        dependency: 'Alternative to subdivisions; each spacing must fit its simulation-domain extent. The package itself has no independent default (subdivisions 1 1 1 are used when this is not supplied); this page fills it with the resolution of the sequence.'
       },
       auto_scale: {
         label: 'Automatic spacing multiplier (fewer points)', vector: true, min: 0.1, max: 16, defaultValue: '1 1 1',
@@ -637,7 +631,7 @@
       },
       samples_per_voxel: {
         label: 'Samples per voxel', integer: true, min: 1, max: 4096, defaultValue: '8',
-        meaning: 'Number of points generated in each reference voxel.',
+        meaning: 'Number of points generated in each voxel.',
         units: 'points', syntax: 'one integer from 1 to 4096', cli: '--samples-per-voxel N',
         dependency: 'Used by random, Halton, Sobol, and rotated Sobol.'
       },
@@ -645,7 +639,7 @@
         label: 'Minimum point distance', min: 0.001, max: Infinity, defaultValue: '1.0',
         meaning: 'Minimum separation used when distributing Poisson-disk points in the sequence domain.',
         units: 'mm', syntax: 'one positive number', cli: '--min-distance-mm MM',
-        dependency: 'Sequence reference only; cannot exceed the smallest simulation-domain extent.'
+        dependency: 'Cannot exceed the smallest simulation-domain extent.'
       },
       boundary_samples: {
         label: 'Boundary voxel samples', integer: true, min: 2, max: 4096, defaultValue: '8',
@@ -675,13 +669,13 @@
         label: 'Maximum (root) cell edge', min: 0, max: 64, exclusiveMin: true, defaultValue: '4.0',
         meaning: 'Initial cubic octree cell edge; cells tile the sequence-domain extent.',
         units: 'mm', syntax: 'one number in (0, 64]', cli: '--max-cell-mm MM',
-        dependency: 'Sequence reference only; minimum cell edge cannot exceed this value.'
+        dependency: 'Minimum cell edge cannot exceed this value.'
       },
       min_cell_mm: {
         label: 'Minimum cell edge', min: 0, max: 64, exclusiveMin: true, defaultValue: '0.5',
         meaning: 'Smallest child-cell edge allowed during octree refinement.',
         units: 'mm', syntax: 'one number in (0, 64]', cli: '--min-cell-mm MM',
-        dependency: 'Sequence reference only; must be less than or equal to max_cell_mm.'
+        dependency: 'Must be less than or equal to max_cell_mm.'
       }
     };
 
@@ -1215,7 +1209,7 @@
         const select = element('select', { id: 'cellSizeMode' });
         select.append(
           element('option', { value: 'auto', textContent: 'Automatic spacing from the sequence (recommended)' }),
-          element('option', { value: 'subdivisions', textContent: 'Subdivisions per reference voxel' }),
+          element('option', { value: 'subdivisions', textContent: 'Subdivisions per voxel' }),
           element('option', { value: 'spacing_mm', textContent: 'Physical point spacing (mm)' })
         );
         select.value = cellSizeMode;
@@ -1257,7 +1251,7 @@
         const packageDefault = definition.defaultValue
           ? `Package default: ${definition.defaultValue}.`
           : name === 'spacing_mm'
-            ? 'Default here: the resolution of the reference grid.'
+            ? 'Default here: the resolution of the sequence.'
             : 'Package default: not set.';
         label.append(element('small', {
           textContent: `Meaning: ${definition.meaning} Units: ${definition.units}. ${packageDefault} ${range} Accepted syntax: ${definition.syntax}. CLI: ${definition.cli}. ${definition.dependency}`
@@ -1265,7 +1259,7 @@
         holder.append(label);
         if (name === 'spacing_mm') {
           const hint = element('div', { id: 'spacingHint', className: 'info' });
-          const reset = element('button', { type: 'button', textContent: 'Use the reference resolution' });
+          const reset = element('button', { type: 'button', textContent: 'Use the sequence resolution' });
           reset.addEventListener('click', () => {
             spacingEdited = false;
             update();
@@ -1316,7 +1310,7 @@
       if (cellSizeMode === 'spacing_mm') return numbers('parameter_spacing_mm');
       if (cellSizeMode === 'subdivisions') {
         const counts = numbers('parameter_subdivisions');
-        const resolution = referenceResolution();
+        const resolution = sequenceResolution();
         return counts && resolution ? resolution.map((v, axis) => v / counts[axis]) : null;
       }
       return null;
@@ -1380,13 +1374,8 @@
       live.textContent = lines.join(' ');
     }
 
-    // The resolution of the reference grid, as the physical spacing of a regular lattice: the nominal sequence
-    // resolution (readout, phase, slice) or the voxel size of the selected library body model.
-    function referenceResolution() {
-      if (value('reference') === 'body') {
-        const entry = currentBodyEntry();
-        return entry && entry.grid ? entry.grid.spacing_mm : null;
-      }
+    // The nominal resolution of the sequence (readout, phase, slice), as the physical spacing of a regular lattice.
+    function sequenceResolution() {
       const report = metadataForCliPath();
       const ny = positiveMetadata(report && report.nP);
       const nx = positiveMetadata(report && report.nF);
@@ -1400,15 +1389,13 @@
     function refreshDefaultSpacing() {
       const input = $('parameter_spacing_mm');
       if (!input) return;
-      const resolution = referenceResolution();
+      const resolution = sequenceResolution();
       // Rounded up: a spacing slightly below the exact resolution could add a lattice point (ceil(L / s)).
       const text = resolution ? resolution.map((number) => formatNumber(Math.ceil(number * 1e6 - 1e-6) / 1e6, 6)).join(' ') : '';
       if (!spacingEdited && input.value !== text) input.value = text;
-      const grid = value('reference') === 'body' ? 'body-model voxel size' : 'sequence resolution (readout × phase × slice)';
       $('spacingHint').textContent = resolution
-        ? `Reference resolution (${grid}): ${text} mm.${spacingEdited ? ' The field was edited.' : ' The field follows it.'}`
-        : `The ${grid} is not known yet: ${value('reference') === 'body'
-          ? 'select a body model from the library' : 'select a sequence from the library'}, or enter the spacing.`;
+        ? `Sequence resolution (readout × phase × slice): ${text} mm.${spacingEdited ? ' The field was edited.' : ' The field follows it.'}`
+        : 'The sequence resolution is not known yet: select a sequence from the library, or enter the spacing.';
     }
 
     function validateAffine(affine, spacing, errors) {
@@ -1460,7 +1447,7 @@
             number < definition.min || number > definition.max ||
             (definition.integer && !Number.isInteger(number)))) {
           errors.push(!raw && name === 'spacing_mm'
-            ? `Physical point spacing: select a ${value('reference') === 'body' ? 'body model' : 'sequence'} from the library so its resolution can be used, or enter the spacing`
+            ? 'Physical point spacing: select a sequence from the library so its resolution can be used, or enter the spacing'
             : `${definition.label}: expected three values in range`);
         } else {
           parameters[name] = entries;
@@ -1593,10 +1580,6 @@
       }
 
       const parameters = readParameters(errors);
-      if (value('reference') === 'body' &&
-          ['poisson_disk', 'octree_adaptive'].includes(selectedMethod)) {
-        errors.push(`${selectedMethod} requires sequence reference`);
-      }
       const margin = value('margin').toLowerCase() === 'auto' ? 'auto'
         : vector('margin', 3, errors, { label: 'Margin (readout phase slice, or auto)', min: 0 });
       const seedRaw = value('seed');
@@ -1611,7 +1594,7 @@
         acquisition,
         prescription,
         isochromats: {
-          reference: value('reference'), methods: [selectedMethod], parameters, margin_mm: margin, seed
+          methods: [selectedMethod], parameters, margin_mm: margin, seed
         },
         execution: {
           device: value('device'),
@@ -1660,7 +1643,7 @@
       const prescription = built.config.prescription;
       args.push('--num-slices', prescription.num_slices, '--slice-gap-mm', prescription.slice_gap_mm);
       const isochromats = built.config.isochromats;
-      args.push('--reference', isochromats.reference, '--method', ...isochromats.methods);
+      args.push('--method', ...isochromats.methods);
       if (isochromats.margin_mm !== 'auto') args.push('--margin-mm', ...isochromats.margin_mm);
       if (isochromats.seed !== null) args.push('--seed', isochromats.seed);
       for (const [name, parameter] of Object.entries(isochromats.parameters)) {
@@ -1787,7 +1770,7 @@
     }
 
     // The shared configuration of a batch. Sequences and body models differ in resolution, so with the default
-    // spacing (the reference resolution) every run uses one isochromat per voxel of its own reference grid.
+    // spacing (the sequence resolution) every run uses one isochromat per voxel of its own sequence.
     function batchSharedConfig() {
       const shared = JSON.parse(JSON.stringify(currentConfig));
       const parameters = shared.isochromats.parameters;
@@ -1806,7 +1789,7 @@
       box.textContent = currentConfigReady
         ? `Base: sequence ${baseFileName(currentConfig.acquisition.sequence)} · body model ${currentBodyEntry() ? currentBodyEntry().name : baseFolderName(currentConfig.body_model.rho)}` +
           `${currentConfig.body_model.delta_w ? ' (with off-resonance)' : bodyEntryWithoutOffResonance() ? ' (off-resonance map not used)' : ''} · ` +
-          `B0 ${currentConfig.acquisition.b0} T · ${currentConfig.prescription.num_slices} slice(s) · ${iso.reference} reference, ${(iso.methods || []).join('+')} ${JSON.stringify(iso.parameters || {})}`
+          `B0 ${currentConfig.acquisition.b0} T · ${currentConfig.prescription.num_slices} slice(s) · ${(iso.methods || []).join('+')} ${JSON.stringify(iso.parameters || {})}`
         : 'The base configuration on the left is not complete yet.';
       box.className = `info ${currentConfigReady ? 'ok' : 'warn'}`;
     }
@@ -1969,7 +1952,7 @@
         card.append(element('p', { className: 'muted', textContent:
           `Sequence ${baseName(config.acquisition && config.acquisition.sequence) || '?'} · ` +
           `Body model ${folder(config.body_model && config.body_model.rho) || '?'} · ` +
-          `${iso.reference || '?'} reference, ${(iso.methods || []).join('+') || '?'} ${JSON.stringify(iso.parameters || {})}` }));
+          `${(iso.methods || []).join('+') || '?'} ${JSON.stringify(iso.parameters || {})}` }));
         const state = element('div', {
           className: `info ${run.status === 'completed' ? 'ok' : run.status === 'failed' ? 'err' : 'warn'}`,
           textContent: `${run.status || 'unknown'}${Number.isFinite(run.duration_seconds) ? ` · ${run.duration_seconds}s` : ''}`
@@ -2036,7 +2019,7 @@
       if (batch && batchType === 'body_models') features.push(`${derivedBatchRuns().length}bodies`);
       if (!batch) {
         const parameters = readParameters([]);
-        const method = [value('reference') === 'body' ? 'bodygrid' : 'seqgrid', selectedMethod];
+        const method = [selectedMethod];
         if (parameters.spacing_mm === 'auto') method.push('spauto');
         else if (parameters.spacing_mm) method.push(`sp${parameters.spacing_mm.map((n) => formatNumber(n, 3)).join('x')}`);
         else if (parameters.subdivisions) method.push(`sub${parameters.subdivisions.join('x')}`);
@@ -2996,17 +2979,16 @@
         const fmt = (v) => (typeof v === 'number' ? Number(v.toPrecision(5)) : (Array.isArray(v) ? v.map(fmt).join(' x ') : v));
         const rows = payload.slices.map((s, i) => {
           const tp = s.through_plane || {};
-          return `<tr><td>${i}</td><td>${fmt(s.reference_voxel_mm)}</td><td>${s.candidate_isochromats}</td><td>${s.retained_isochromats}</td>` +
-            `<td>${fmt(s.retained_density_per_mm3)}</td><td>${fmt(s.isochromats_per_reference_voxel)}</td>` +
-            `<td>${fmt(s.total_integration_weight_mm3)}</td><td>${s.boundary_weight_error_fraction === null ? 'n/a (body grid smaller than domain)' : fmt(100 * s.boundary_weight_error_fraction) + '%'}</td>` +
+          return `<tr><td>${i}</td><td>${fmt(s.voxel_mm)}</td><td>${s.candidate_isochromats}</td><td>${s.retained_isochromats}</td>` +
+            `<td>${fmt(s.retained_density_per_mm3)}</td><td>${fmt(s.isochromats_per_voxel)}</td>` +
+            `<td>${fmt(s.total_integration_weight_mm3)}</td><td>${fmt(100 * s.candidate_weight_error_fraction)}%</td>` +
             `<td>${fmt(s.integrated_initial_magnetization)}</td><td>${tp.distinct_positions}</td>` +
             `<td>${fmt(s.estimated_memory_bytes / 1048576)} MiB</td></tr>`;
         }).join('');
-        box.innerHTML = notes.join('') + '<table><thead><tr><th>Slice</th><th>Reference voxel (mm)</th><th>Candidates</th><th>Retained</th>' +
-          '<th>Density /mm³</th><th>Per ref. voxel</th><th>Total weight (mm³)</th><th>Candidate weight error</th>' +
+        box.innerHTML = notes.join('') + '<table><thead><tr><th>Slice</th><th>Voxel (mm)</th><th>Candidates</th><th>Retained</th>' +
+          '<th>Density /mm³</th><th>Per voxel</th><th>Total weight (mm³)</th><th>Candidate weight error</th>' +
           '<th>Σ ρ·w</th><th>Distinct z positions</th><th>Memory</th></tr></thead><tbody>' + rows + '</tbody></table>' +
-          '<p class="muted">Candidate weight error shows body-reference points discarded outside the domain without weight correction; ' +
-          'few distinct z positions indicate coarse through-plane sampling. Diagnostics are written to sampling_report.json on every run.</p>';
+          '<p class="muted">Few distinct z positions indicate coarse through-plane sampling. Diagnostics are written to sampling_report.json on every run.</p>';
       } catch (error) {
         status.textContent = 'No configurator server is reachable.';
         status.className = 'info err';
@@ -3106,14 +3088,10 @@
       $('affinePreview').hidden = mode !== 'affine';
       update();
     });
-    $('reference').addEventListener('change', () => {
-      spacingEdited = false;
-      update();
-    });
     $('shell').addEventListener('change', update);
     for (const input of document.querySelectorAll('input, select, textarea')) {
       if (input.closest('#libraryPage')) continue;   // the Library page does not change the run configuration
-      if (['sequenceFile', 'sequence', 'sequenceLibrary', 'bundledSequence', 'inputBaseDirectory', 'reference', 'shell',
+      if (['sequenceFile', 'sequence', 'sequenceLibrary', 'bundledSequence', 'inputBaseDirectory', 'shell',
         'importMetadata', 'experimentResultsFile', 'plane', 'prescriptionMode',
         'bodyLibrary', 'bodyAddName', 'bodyAddCopy', 'phantomLibraryName', 'bodyFolderPath', 'bodyFolderPicker'].includes(input.id)) continue;
       input.addEventListener('input', update);
@@ -3237,7 +3215,6 @@
       put('num-slices', prescription.num_slices);
       put('slice-gap-mm', prescription.slice_gap_mm);
       const isochromats = section('isochromats');
-      put('reference', isochromats.reference);
       const methods = Array.isArray(isochromats.methods) ? isochromats.methods : isochromats.methods ? [isochromats.methods] : [];
       if (methods.length > 1) warnings.push(`The configuration lists ${methods.length} sampling methods; only the first (${methods[0]}) was loaded.`);
       put('method', methods[0]);
@@ -3349,7 +3326,6 @@
       fire('prescriptionMode');
 
       // Sampling
-      if (has('reference')) setSelect('reference', one('reference'), 'Reference');
       setField('margin', has('margin-mm') ? take('margin-mm').join(' ') : 'auto');
       if (has('seed')) setField('seed', one('seed')); else setField('seed', '');
       const methodName = has('method') ? one('method') : 'regular';

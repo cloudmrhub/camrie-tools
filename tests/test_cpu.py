@@ -55,13 +55,13 @@ def test_the_candidate_estimate_matches_what_the_methods_generate():
     cases = [("regular", {"spacing_mm": (1.0, 1.0, 1.0)}), ("stratified", {"spacing_mm": (3.0, 2.5, 4.0)}),
              ("regular", {"subdivisions": (2, 1, 3)}), ("halton", {"samples_per_voxel": 5})]
     for method, parameters in cases:
-        estimate = iso.estimate_candidates(body, geometry, reference="sequence", methods=[method], parameters=parameters)
-        pos, _, _ = iso.generate_candidates(body, geometry, 0, reference="sequence", method=method,
+        estimate = iso.estimate_candidates(geometry, methods=[method], parameters=parameters)
+        pos, _, _ = iso.generate_candidates(body, geometry, 0, method=method,
                                             parameters=parameters)
         assert abs(estimate - len(pos)) <= 0.02 * len(pos) + 1, (method, parameters, estimate, len(pos))
-    assert iso.estimate_candidates(body, geometry, reference="sequence", methods=["regular", "random"],
+    assert iso.estimate_candidates(geometry, methods=["regular", "random"],
                                    parameters={"subdivisions": (1, 1, 1), "samples_per_voxel": 8}) == 48 + 48 * 8
-    assert iso.estimate_candidates(body, geometry, reference="sequence", methods=["adaptive_edge"], parameters={}) is None
+    assert iso.estimate_candidates(geometry, methods=["adaptive_edge"], parameters={}) is None
 
 
 def test_every_available_core_is_used_unless_the_user_limits_them():

@@ -44,7 +44,7 @@ def kwargs_to_argv(kw, directory):
     simple = (("b0", "--b0"), ("num_slices", "--num-slices"), ("slice_gap_mm", "--slice-gap-mm"),
               ("seed", "--seed"), ("n_threads", "--threads"), ("parallel_slices", "--parallel-slices"),
               ("cpu_percent", "--cpu-percent"),
-              ("isochromat_reference", "--reference"), ("image_oversampling", "--image-oversampling"),
+              ("image_oversampling", "--image-oversampling"),
               ("kspace_oversampling", "--kspace-oversampling"))
     for key, flag in simple:
         if key in kw:
@@ -150,14 +150,14 @@ def test_cli_overrides_yaml_overrides_default(data, files, tmp_path):
     groups = [("b0",), ("num_slices",), ("slice_gap_mm",), ("margin_mm",), ("seed",), ("use_gpu",), ("n_threads",),
               ("parallel_slices",), ("cpu_percent",), ("apply_hamming",), ("save_complex",), ("save_raw",), ("save_isochromats",),
               ("image_oversampling",), ("kspace_oversampling",),
-              ("debug",), ("isochromat_reference", "isochromat_method", "method_parameters"),
+              ("debug",), ("isochromat_method", "method_parameters"),
               ("slice_normal", "isocenter_mm"), ("units",),
               ("delta_w_path",)]
     yaml_kw = {"rho_path": other["rho_path"], "t1_path": other["t1_path"], "t2_path": other["t2_path"],
                "sequence_file": other["sequence_file"], "output_dir": other["output_dir"]}
     cli_kw, expected = {}, dict(yaml_kw)
     for group in groups:
-        atomic = group[0] == "isochromat_reference"
+        atomic = group[0] == "isochromat_method"
         where = data.draw(st.sampled_from(["yaml", "cli", "none"] if atomic else ["yaml", "cli", "both", "none"]))
         from_yaml = {k: other[k] for k in group if k in other} if where in ("yaml", "both") else {}
         from_cli = {k: base[k] for k in group if k in base} if where in ("cli", "both") else {}
@@ -192,7 +192,6 @@ MUTATIONS = {
     "negative_gap": (lambda kw: {**kw, "slice_gap_mm": -1.0}, "prescription.slice_gap_mm"),
     "non_positive_b0": (lambda kw: {**kw, "b0": 0.0}, "acquisition.b0"),
     "bad_margin": (lambda kw: {**kw, "margin_mm": [0.0, -1.0, 0.0]}, "isochromats.margin_mm"),
-    "bad_reference": (lambda kw: {**kw, "isochromat_reference": "hybrid"}, "isochromats.reference"),
     "bad_seed": (lambda kw: {**kw, "seed": -1}, "isochromats.seed"),
     "bad_unit": (lambda kw: {**kw, "units": {"rho": "furlongs"}}, "body_model.units.rho"),
     "bad_delta_w_unit": (lambda kw: {**kw, "units": {"delta_w": "cycles"}}, "body_model.units.delta_w"),
@@ -200,14 +199,11 @@ MUTATIONS = {
     "unsupported_method": (lambda kw: {**kw, "isochromat_method": ["regular", "bogus"]}, "bogus"),
     "duplicate_method": (lambda kw: {**kw, "isochromat_method": ["halton", "HALTON"], "method_parameters": {}},
                          "duplicate"),
-    "unused_parameter": (lambda kw: {**kw, "isochromat_method": ["halton"], "isochromat_reference": "sequence",
-                                     "method_parameters": {"jitter": 0.5}}, "isochromats.parameters.jitter"),
-    "spacing_with_subdivisions": (lambda kw: {**kw, "isochromat_method": ["regular"], "isochromat_reference": "sequence",
-                                              "method_parameters": {"spacing_mm": [1.0, 1.0, 1.0],
+    "unused_parameter": (lambda kw: {**kw, "isochromat_method": ["halton"], "method_parameters": {"jitter": 0.5}}, "isochromats.parameters.jitter"),
+    "spacing_with_subdivisions": (lambda kw: {**kw, "isochromat_method": ["regular"], "method_parameters": {"spacing_mm": [1.0, 1.0, 1.0],
                                                                     "subdivisions": [1, 1, 1]}},
                                   "spacing_mm and subdivisions"),
-    "out_of_range_parameter": (lambda kw: {**kw, "isochromat_method": ["random"], "isochromat_reference": "sequence",
-                                           "method_parameters": {"samples_per_voxel": 5000}},
+    "out_of_range_parameter": (lambda kw: {**kw, "isochromat_method": ["random"], "method_parameters": {"samples_per_voxel": 5000}},
                                "isochromats.parameters.samples_per_voxel"),
     "zero_normal": (lambda kw: {**kw, "slice_normal": [0.0, 0.0, 0.0], "isocenter_mm": None},
                     "prescription.slice_normal"),
@@ -221,9 +217,8 @@ MUTATIONS = {
 }
 
 
-def _with(method, parameters, reference="sequence"):
-    return lambda kw: {**kw, "isochromat_method": [method], "isochromat_reference": reference,
-                       "method_parameters": parameters}
+def _with(method, parameters):
+    return lambda kw: {**kw, "isochromat_method": [method], "method_parameters": parameters}
 
 
 # Every method parameter out of its range (R12.7, R12.16), and parameter relations
@@ -261,15 +256,13 @@ PARAMETER_MUTATIONS = {
 }
 for _label, (_method, _parameters, _fragment) in PARAMETER_MUTATIONS.items():
     MUTATIONS[f"parameter_{_label}"] = (_with(_method, _parameters), _fragment)
-for _method in cfg.BODY_REFERENCE_UNSUPPORTED:  # domain-level methods have no body-reference form
-    MUTATIONS[f"body_reference_{_method}"] = (_with(_method, {}, "body"), "support only reference 'sequence'")
 
 
 CLI_RENDERABLE = {"out_of_range_slices", "negative_gap", "non_positive_b0", "bad_margin", "bad_seed", "bad_unit",
                   "bad_delta_w_unit", "missing_t2",
                   "unsupported_method", "duplicate_method", "unused_parameter", "spacing_with_subdivisions",
                   "out_of_range_parameter", "zero_normal", "missing_map", "bad_sequence_suffix", "missing_geometry"}
-CLI_RENDERABLE |= {name for name in MUTATIONS if name.startswith(("parameter_", "body_reference_"))}
+CLI_RENDERABLE |= {name for name in MUTATIONS if name.startswith(("parameter_",))}
 CLI_FRAGMENT = {"spacing_with_subdivisions": "--subdivisions",  # the CLI rejects these three itself, naming the option
                 "parameter_samples_fraction": "--samples-per-voxel", "parameter_subdivisions_fraction": "--subdivisions",
                 "parameter_spacing_wrong_length": "--spacing-mm"}
@@ -365,7 +358,7 @@ def test_cli_conflicts_exit_2_and_write_nothing(argv, fragment, files, capsys, n
 
 
 def test_cli_unknown_option_and_bad_choice_exit_2(files, capsys):
-    for argv in (["run", "--bogus"], ["run", "--reference", "hybrid"]):
+    for argv in (["run", "--bogus"], ["run", "--reference", "sequence"]):
         with pytest.raises(SystemExit) as info:
             cli.main(argv)
         assert info.value.code == 2

@@ -29,7 +29,7 @@ Run the standalone scientific smoke demonstration:
 camrie-reconstruction-smoke --output smoke-results
 ```
 
-This creates a 32-cubed asymmetric body, simulates three oblique slices with sequence-referenced sampling and an axial slice with body-referenced sampling, checks magnitude/complex geometry, and reconstructs each exported raw file independently. Evidence and timing are retained in `smoke-results/smoke_summary.json`.
+This creates a 32-cubed asymmetric body, simulates three oblique slices and an axial slice, checks magnitude/complex geometry, and reconstructs each exported raw file independently. Evidence and timing are retained in `smoke-results/smoke_summary.json`.
 
 ## Configurator (Flask playground)
 
@@ -60,8 +60,7 @@ The playground has four pages. **Library** (`/library`) manages what the run pag
 and **Batch experiments** have a *Sequence from the library* and a *Body model from the library* selector and
 no editing of those files (a pasted command whose files are not in the library still fills the form, with a note).
 **Reconstruction** (`/reconstruct`) builds the `camrie reconstruct` command for a saved raw archive. Sampling
-defaults to `regular` with the physical spacing of the reference grid (sequence resolution, or the body-model
-voxel size), and the output directory is named after the experiment.
+defaults to `regular` with the resolution of the sequence, and the output directory is named after the experiment.
 
 Each folder in [playground_bodymodels/](playground_bodymodels/README.md) that holds `rho`, `t1` and `t2` NIfTI
 maps (`.nii` or `.nii.gz`, plus an optional `delta_w`) is listed. Selecting one fills the map paths and
@@ -99,7 +98,7 @@ command is regenerated. Uploaded sequences are stored under `.camrie-playground/
 ### Sampling diagnostics
 
 The server-mode section *Sampling diagnostics* generates the isochromats of the current configuration (no Bloch
-simulation) and reports reference-voxel size, candidate and retained counts, density per mm³, total integration weight,
+simulation) and reports voxel size, candidate and retained counts, density per mm³, total integration weight,
 integrated initial magnetization, through-plane distribution and estimated memory. Every `camrie run` writes the same
 data to `<output>/sampling_report.json`. See [docs/SAMPLING_AUDIT.md](docs/SAMPLING_AUDIT.md).
 
@@ -161,7 +160,7 @@ export CAMRIE_REFERENCE_DATA=/path/to/simulationbodymodels
 conda run -n koma camrie run \
   --rho phantom-example/rho.nii.gz --t1 phantom-example/t1.nii.gz --t2 phantom-example/t2.nii.gz \
   --sequence "$CAMRIE_REFERENCE_DATA/IXI_sequences/IXIguy_T1_TSE.seq" \
-  --reference body --output-dir results/t1-tse --save-raw
+  --output-dir results/t1-tse --save-raw
 ```
 
 That TSE sequence does not write its nominal `Nx`. Its readout covers the nominal FOV once (measured
@@ -224,7 +223,6 @@ implementation as the Python API. `--units-config` and YAML `--config` remain op
 | `affine`, `isocenter_mm`, `slice_normal`, `rotation_deg`, `translation_mm` | omitted; normal defaults to axial without affine |
 | `num_slices`, `slice_gap_mm` | 1, 0 mm |
 | `fov_mm`, `slice_thickness_mm` | not an input: read from the sequence (a missing value is an error) |
-| `isochromat_reference` | `sequence`; also `body` |
 | `isochromat_method` | `regular`; one name or an ordered list |
 | `method_parameters` | method-specific defaults below |
 | `margin_mm` | `auto`: (0, 0, half the slice thickness), along readout/phase/slice. A real pulse also excites some tissue just outside the slice. Give (0,0,0) for the nominal slice only |
@@ -237,7 +235,7 @@ implementation as the Python API. `--units-config` and YAML `--config` remain op
 | `image_oversampling`, `kspace_oversampling` | `remove`, `retain`; independent readout-output choices |
 | `save_complex`, `save_raw`, `save_isochromats`, `debug` | all false |
 
-Supported sampling methods: `regular`, `stratified`, `random`, `halton`, `sobol`, `sobol_rotated`, `poisson_disk`, `voxel_center_boundary_refine`, `adaptive_edge`, `adaptive_rho`, `importance_grad`, `octree_adaptive`. Body reference excludes `poisson_disk` and `octree_adaptive`.
+Supported sampling methods: `regular`, `stratified`, `random`, `halton`, `sobol`, `sobol_rotated`, `poisson_disk`, `voxel_center_boundary_refine`, `adaptive_edge`, `adaptive_rho`, `importance_grad`, `octree_adaptive`. Isochromats are placed on the voxels of the sequence; the body model is interpolated at their positions, so it can have any resolution.
 
 Method parameters: `subdivisions=[1,1,1]` or explicit `spacing_mm` (three numbers, **or the word `auto`**) for regular/stratified; `jitter=1`; `samples_per_voxel=8`; `min_distance_mm=1`; `boundary_samples=8`; `base_samples=1`; `refined_samples=8`; `refine_threshold=0.1`; `max_cell_mm=4`; `min_cell_mm=0.5`. Only parameters relevant to the selected method(s) are accepted.
 
@@ -320,7 +318,7 @@ Explicit CLI options override YAML, then defaults apply. `camrie run --config re
 | `body_model` | required `rho`, `t1`, `t2`; `delta_w: null`; `units` as above |
 | `acquisition` | required `sequence`; `b0: 3`. The matrix, FOV and slice thickness are read from the sequence and are not keys. |
 | `prescription` | `affine: null`, `slice_normal: [0,0,1]` without affine, `isocenter_mm: null`, `rotation_deg: null`, `translation_mm: null`, `num_slices: 1`, `slice_gap_mm: 0` |
-| `isochromats` | `reference: sequence`, `methods: [regular]`, `parameters` as above, `margin_mm: auto` (half the slice thickness on each side of the slice; `[0,0,0]` = nominal slice only), `seed: null` generates a saved seed |
+| `isochromats` | `methods: [regular]`, `parameters` as above, `margin_mm: auto` (half the slice thickness on each side of the slice; `[0,0,0]` = nominal slice only), `seed: null` generates a saved seed |
 | `execution` | `device: cpu`, `cpu_percent: 100`; optional `n_threads` and `parallel_slices` (null = automatic), `gpu_slices` (GPU only, default 1). The CLI options are `--cpu-percent PCT`, `--threads N`, `--parallel-slices N` and `--gpu-slices N`. The cores actually used are printed and saved under `resolved.execution_workers`. |
 | `reconstruction` | `module: cartesian2d`, `filter: hamming`, `image_oversampling: remove`, `kspace_oversampling: retain` |
 | `output` | required `dir`; `save_complex`, `save_raw`, `save_isochromats`, `debug`: false |

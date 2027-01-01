@@ -1,4 +1,4 @@
-"""Isochromat sampling on the sequence and body references: Properties 8, 12, 13, 14, 19, 22 and 23.
+"""Isochromat sampling on the voxels of the sequence: Properties 8, 12, 13, 14, 19 and 22.
 
 Every test compares the sampler with the mathematical definition of the method, written independently here.
 """
@@ -17,13 +17,13 @@ from camrie_tools import isochromats as iso
 from camrie_tools.errors import ConfigurationError, SimulationError
 from isochromat_support import (HEAVY, LOW_COST, SETTINGS, STOCHASTIC, TOL, assert_same_points, ball_body,
                                 local_coordinates, make_body, make_geometry, prescriptions)
-from test_geometry_prescription import angle, finite, rotation
+from test_geometry_prescription import finite
 
 REGULAR = {"subdivisions": (1, 1, 1)}
 
 
 def seq_candidates(body, g, method, parameters, margin=(0.0, 0.0, 0.0), seed=0, k=0):
-    return iso.generate_candidates(body, g, k, reference="sequence", method=method, parameters=parameters,
+    return iso.generate_candidates(body, g, k, method=method, parameters=parameters,
                                    margin_mm=margin, seed=seed)
 
 
@@ -35,7 +35,7 @@ def test_regular_one_isochromat_sits_at_every_voxel_center(case, data):
     k = data.draw(st.integers(0, g.num_slices - 1))
     nx, ny = g.matrix[1], g.matrix[0]
     (dx, dy), t = g.voxel_mm, g.slice_thickness_mm
-    s = iso.generate_isochromats(make_body(center=center), g, k, reference="sequence", methods=["regular"],
+    s = iso.generate_isochromats(make_body(center=center), g, k, methods=["regular"],
                                  parameters=REGULAR)
     i, j = np.meshgrid(np.arange(nx), np.arange(ny), indexing="ij")
     world = (g.slice_affine(k) @ np.c_[i.ravel(), j.ravel(), np.zeros(nx * ny), np.ones(nx * ny)].T).T[:, :3]
@@ -132,52 +132,13 @@ def test_spacing_lattice_has_ceil_points_and_clips_cells_without_moving_points(c
         assert np.all(np.abs(pos) <= np.array(extent) / 2 + TOL)
 
 
-# Feature: camrie-v2, Property 23: Body reference keeps native centers
-@HEAVY
-@given(angles=st.tuples(*[angle] * 3), body_angles=st.tuples(*[angle] * 3),
-       spacing=st.tuples(*[st.floats(1.0, 3.0, **finite)] * 3), shape=st.tuples(*[st.integers(3, 7)] * 3),
-       case=prescriptions(max_n=4, max_slices=1), shift=st.tuples(*[st.floats(-3.0, 3.0, **finite)] * 3),
-       margin=st.tuples(*[st.floats(0.0, 2.0, **finite)] * 3))
-def test_body_reference_samples_exactly_the_native_voxel_centers_inside_the_domain(
-        angles, body_angles, spacing, shape, case, shift, margin):
-    g, center = case
-    body = make_body(shape=shape, spacing=spacing, R=rotation(*body_angles), center=np.array(center) + shift)
-    pos, weight, _ = iso.generate_candidates(body, g, 0, reference="body", method="regular", parameters=REGULAR,
-                                             margin_mm=margin)
-    A = body.rho.affine_lps
-    ii = np.stack(np.meshgrid(*[np.arange(n) for n in shape[::-1]], indexing="ij"), axis=-1).reshape(-1, 3)
-    world = (A @ np.c_[ii, np.ones(len(ii))].T).T[:, :3]
-    acq = g.world_to_acquisition(world, 0)
-    (dx, dy), t = g.voxel_mm, g.slice_thickness_mm
-    half = np.array([g.matrix[1] * dx / 2 + margin[0], g.matrix[0] * dy / 2 + margin[1], t / 2 + margin[2]])
-    assert_same_points(pos, acq[np.all(np.abs(acq) <= half + TOL, axis=1)])
-    np.testing.assert_allclose(weight, abs(np.linalg.det(A[:3, :3])), rtol=1e-9)
-    # the world position of every sample is a native voxel center, whatever the acquisition rotation is
-    index = (np.linalg.inv(A) @ np.c_[g.acquisition_to_world(pos, 0), np.ones(len(pos))].T).T[:, :3]
-    assert np.abs(index - np.round(index)).max(initial=0.0) < 1e-6
-
-
-# Feature: camrie-v2, Property 23: Body reference keeps native centers
-@HEAVY
-@given(angles=st.tuples(*[st.floats(5.0, 40.0, **finite)] * 3))
-def test_body_reference_sub_positions_are_tested_individually_against_the_domain(angles):
-    g = make_geometry(4, 4, 1.0, 1.0, 2.0, rotation(*angles)[:, 2])
-    body = make_body(shape=(8, 8, 8), spacing=1.0, center=(0, 0, 0))
-    pos, weight, cell = iso.generate_candidates(body, g, 0, reference="body", method="regular",
-                                                parameters={"subdivisions": (3, 3, 3)})
-    np.testing.assert_allclose(weight, 1.0 / 27)               # a body voxel is split into 27 equal parts
-    assert np.all(np.abs(pos) <= np.array([2.0, 2.0, 1.0]) + TOL)
-    counts = np.bincount(cell)
-    assert counts.max() <= 27 and set(np.unique(counts[counts > 0])) <= set(range(1, 28))
-
-
 # Feature: camrie-v2, Property 22: Weight applied exactly once
 @SETTINGS
 @given(case=prescriptions(), rho0=st.floats(0.05, 1.0, **finite), factor=st.floats(0.1, 10.0, **finite),
        method=st.sampled_from(["regular", "random", "halton", "stratified"]))
 def test_the_phantom_magnetization_is_rho_times_weight_once(case, rho0, factor, method):
     g, center = case
-    s = iso.generate_isochromats(make_body(np.full((22, 22, 22), rho0), center=center), g, 0, reference="sequence",
+    s = iso.generate_isochromats(make_body(np.full((22, 22, 22), rho0), center=center), g, 0,
                                  methods=[method], parameters=cfg.default_method_parameters((method,)), seed=5)
     volume = g.matrix[1] * g.matrix[0] * g.voxel_mm[0] * g.voxel_mm[1] * g.slice_thickness_mm
     arrays = iso.write_phantom_arrays(s)
@@ -195,24 +156,20 @@ def test_invalid_tissue_in_a_kept_isochromat_stops_before_the_simulation():
     g = make_geometry(2, 2, 2.0, 2.0, 2.0)
     for name, kwargs in (("t2", {"t2": 0.0}), ("t1", {"t1": -1.0})):
         with pytest.raises(SimulationError, match=name):
-            iso.generate_isochromats(make_body(**kwargs), g, 0, reference="sequence", methods=["regular"],
+            iso.generate_isochromats(make_body(**kwargs), g, 0, methods=["regular"],
                                      parameters=REGULAR)
     # outside the object (rho = 0) the T1/T2 values are irrelevant
     empty = make_body(np.zeros((22, 22, 22)), t2=0.0)
-    assert len(iso.generate_isochromats(empty, g, 0, reference="sequence", methods=["regular"], parameters=REGULAR)) == 0
+    assert len(iso.generate_isochromats(empty, g, 0, methods=["regular"], parameters=REGULAR)) == 0
 
 
-def test_domain_level_methods_reject_the_body_reference_and_parameters_must_fit():
+def test_parameters_must_fit_the_domain():
     g = make_geometry(2, 2, 2.0, 2.0, 2.0)
-    for method in ("poisson_disk", "octree_adaptive"):
-        with pytest.raises(ConfigurationError, match="sequence"):
-            iso.generate_isochromats(make_body(), g, 0, reference="body", methods=[method],
-                                     parameters=cfg.default_method_parameters((method,)))
     with pytest.raises(ConfigurationError, match="spacing_mm"):
-        iso.generate_isochromats(make_body(), g, 0, reference="sequence", methods=["regular"],
+        iso.generate_isochromats(make_body(), g, 0, methods=["regular"],
                                  parameters={"spacing_mm": (1.0, 1.0, 9.0)})
     with pytest.raises(ConfigurationError, match="min_distance_mm"):
-        iso.generate_isochromats(make_body(), g, 0, reference="sequence", methods=["poisson_disk"],
+        iso.generate_isochromats(make_body(), g, 0, methods=["poisson_disk"],
                                  parameters={"min_distance_mm": 3.0})
 
 
@@ -348,7 +305,7 @@ def test_a_seed_reproduces_the_isochromats_bit_for_bit(case, method, seed, data)
                                                            g.slice_thickness_mm))
 
     def run(s):
-        return iso.generate_isochromats(body, g, k, reference="sequence", methods=[method], parameters=parameters,
+        return iso.generate_isochromats(body, g, k, methods=[method], parameters=parameters,
                                         seed=s)
 
     a, b, c = run(seed), run(seed), run(seed + 1)
@@ -356,7 +313,7 @@ def test_a_seed_reproduces_the_isochromats_bit_for_bit(case, method, seed, data)
     for name in fields:
         assert np.array_equal(getattr(a, name), getattr(b, name))
     assert a.provenance["seed"] == seed and a.provenance["methods"] == [method] and a.provenance["slice_index"] == k
-    assert a.provenance["parameters"] == parameters and a.provenance["reference"] == "sequence"
+    assert a.provenance["parameters"] == parameters
     assert len(a) > 0
     same = len(a) == len(c) and np.array_equal(a.pos_acq_mm, c.pos_acq_mm)
     assert same != (method in STOCHASTIC)                       # stochastic methods follow the seed, the others do not
@@ -365,7 +322,7 @@ def test_a_seed_reproduces_the_isochromats_bit_for_bit(case, method, seed, data)
 def test_streams_depend_on_slice_and_method_index_only_not_on_generation_order():
     g = make_geometry(3, 3, 2.0, 2.0, 2.0, num_slices=3, gap=1.0)
     body = ball_body(12.0)
-    kwargs = dict(reference="sequence", parameters={"samples_per_voxel": 4}, seed=9)
+    kwargs = dict(parameters={"samples_per_voxel": 4}, seed=9)
     first = iso.generate_isochromats(body, g, 2, methods=["random"], **kwargs)
     iso.generate_isochromats(body, g, 0, methods=["random"], **kwargs)
     again = iso.generate_isochromats(body, g, 2, methods=["random"], **kwargs)       # after another slice was drawn

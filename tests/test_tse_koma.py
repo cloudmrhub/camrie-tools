@@ -42,7 +42,8 @@ def test_native_tse_keeps_echo_signal_and_reconstructs_physical_landmarks(contra
     result = run_pipeline(rho_path=paths['rho'], t1_path=paths['t1'], t2_path=paths['t2'],
                           units={'rho': 'fraction', 't1': 's', 't2': 's'}, sequence_file=str(sequence),
                           output_dir=str(tmp_path/'simulation'), affine=affine,
-                          isochromat_reference='body', n_threads=4, apply_hamming=False,
+                          isochromat_method='regular', method_parameters={'subdivisions': (1, 1, 1)},
+                          margin_mm=(0, 0, 0), n_threads=4, apply_hamming=False,
                           save_raw=True, save_complex=True, debug=True)
     assert hashlib.sha256(sequence.read_bytes()).hexdigest() == checksum
     arrays, metadata, geometry = raw.load(result.raw_path)

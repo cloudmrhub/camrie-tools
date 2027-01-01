@@ -105,7 +105,7 @@ def _load_spec(path: str) -> Dict[str, Any]:
             iso = run["isochromats"]
             if not isinstance(iso, dict):
                 raise ConfigurationError(f"{label}.isochromats: expected an object")
-            invalid_iso = sorted(set(iso) - {"reference", "methods", "parameters", "margin_mm", "seed"})
+            invalid_iso = sorted(set(iso) - {"methods", "parameters", "margin_mm", "seed"})
             if invalid_iso:
                 raise ConfigurationError(
                     f"{label}.isochromats: unsupported key(s): {', '.join(invalid_iso)}"

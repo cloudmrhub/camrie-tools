@@ -44,13 +44,9 @@ def method_parameters(draw, methods):
 
 @st.composite
 def method_group(draw):
-    """reference + methods + parameters, which are only valid together."""
-    reference = draw(st.sampled_from(cfg.REFERENCES))
+    """methods + parameters, which are only valid together."""
     methods = draw(st.lists(st.sampled_from(cfg.SAMPLING_METHODS), min_size=1, max_size=4, unique=True))
-    if reference == "body":
-        methods = [m for m in methods if m not in cfg.BODY_REFERENCE_UNSUPPORTED] or ["regular"]
-    return dict(isochromat_reference=reference, isochromat_method=methods,
-                method_parameters=draw(method_parameters(methods)))
+    return dict(isochromat_method=methods, method_parameters=draw(method_parameters(methods)))
 
 
 @st.composite

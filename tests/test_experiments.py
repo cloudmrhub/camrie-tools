@@ -24,7 +24,7 @@ def _write_spec(path: Path, output_dir: Path, runs=None):
             "acquisition": {"sequence": "sequence.seq", "b0": 3},
             "prescription": {"rotation_deg": [0, 0, 20], "num_slices": 1},
             "isochromats": {
-                "reference": "sequence", "methods": ["regular"],
+                "methods": ["regular"],
                 "parameters": {"subdivisions": [1, 1, 1]}, "margin_mm": [0, 0, 0], "seed": 12,
             },
             "execution": {"device": "cpu"},

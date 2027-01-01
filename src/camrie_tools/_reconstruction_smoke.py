@@ -53,13 +53,13 @@ def run_reconstruction_smoke(output_dir: str, *, n_threads: Optional[int] = None
     sequence = inputs/'PD-Weighted_Spin_Echo.seq'
     shutil.copyfile(sequence_path(sequence.name), sequence)
     cases = []
-    for name, reference, normal, slices in [('sequence_oblique','sequence',[.2,.1,1.],3),
-                                            ('body_axial','body',[0.,0.,1.],1)]:
+    for name, normal, slices in [('oblique',[.2,.1,1.],3),
+                                 ('axial',[0.,0.,1.],1)]:
         destination = out/name
         result = run_pipeline(rho_path=paths['rho'], t1_path=paths['t1'], t2_path=paths['t2'],
             sequence_file=str(sequence), output_dir=str(destination),
             isocenter_mm=(0.,0.,0.), slice_normal=normal, num_slices=slices,
-            isochromat_reference=reference, n_threads=n_threads, use_gpu=use_gpu,
+            n_threads=n_threads, use_gpu=use_gpu,
             apply_hamming=False, save_complex=True, save_raw=True)
         magnitude_image = sitk.ReadImage(result.reconstruction_path)
         complex_image = sitk.ReadImage(result.complex_path)
@@ -104,7 +104,7 @@ raise SystemExit(main(['reconstruct','--raw',sys.argv[2],'--output-dir',sys.argv
             restored = sitk.ReadImage(str(raw_output/filename))
             np.testing.assert_array_equal(sitk.GetArrayFromImage(original), sitk.GetArrayFromImage(restored))
             assert original.GetOrigin() == restored.GetOrigin() and original.GetDirection() == restored.GetDirection()
-        cases.append({'name':name,'reference':reference,'slices':slices,'shape':list(magnitude.shape),
+        cases.append({'name':name,'slices':slices,'shape':list(magnitude.shape),
                       'peak':float(magnitude.max()),'raw_round_trip':'identical','output':str(destination)})
     summary = {'package':str(package),'version':importlib.metadata.version('camrie-tools'),
                'python':sys.executable,'cases':cases,'wall_seconds':time.perf_counter()-started}
