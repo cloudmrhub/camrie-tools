@@ -151,7 +151,7 @@ def run_pipeline(
     margin_mm="auto", seed=None, use_gpu=False, n_threads=None, parallel_slices=None, cpu_percent=100.0,
         gpu_slices=None, reconstruction="cartesian2d", apply_hamming=True, image_oversampling="remove", kspace_oversampling="retain",
     save_complex=False, save_raw=False,
-    save_isochromats=False, debug=False, **unexpected,
+    save_isochromats=False, debug=False, engine="koma", **unexpected,
 ) -> PipelineResult:
     """Simulate and reconstruct one acquisition (v2). Raises ConfigurationError, writing nothing, on any bad input.
 
@@ -168,7 +168,7 @@ def run_pipeline(
                 gpu_slices=gpu_slices, reconstruction=reconstruction,
         apply_hamming=apply_hamming, image_oversampling=image_oversampling, kspace_oversampling=kspace_oversampling,
         save_complex=save_complex, save_raw=save_raw,
-        save_isochromats=save_isochromats, debug=debug)
+        save_isochromats=save_isochromats, debug=debug, engine=engine)
     raw = configuration.raw_from_api(**named, **unexpected)
     return run_resolved(configuration.resolve(raw, "api"))
 
@@ -304,6 +304,13 @@ def _resolve_spacing(rc, iso_cfg, acquisition, verbose=True):
     parameters = iso_cfg.parameters
     voxel_mm = (acquisition.voxel_mm[0], acquisition.voxel_mm[1], acquisition.slice_thickness_mm)
     auto = parameters.get("spacing_mm") == isochromats_module.AUTO
+    if rc.execution.engine == "mr0":
+        from camrie_tools import mr0_engine
+        parameters, report = mr0_engine.voxel_spacing(parameters, voxel_mm)
+        if verbose:
+            print("  MR-zero voxels: " + " x ".join(f"{d:.3g}" for d in parameters["spacing_mm"])
+                  + " mm (readout, phase, slice)")
+        return dataclasses.replace(iso_cfg, parameters=parameters), report, []
     if not auto and isochromats_module.lattice_spacing_mm(iso_cfg.methods, parameters, voxel_mm) is None:
         return iso_cfg, None, []
     try:
@@ -465,7 +472,8 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
         use_gpu=rc.execution.device == "gpu", n_threads=workers["threads"],
         parallel=rc.execution.gpu_slices if rc.execution.device == "gpu" else 1,
         expected_sha256=sequence_sha256(rc.acquisition.sequence), profiles=select,
-        coil_paths=[_coil_file(work, k) for k, *_ in entries] if receive is not None else None)
+        coil_paths=[_coil_file(work, k) for k, *_ in entries] if receive is not None else None,
+        engine=rc.execution.engine, spacing_mm=iso_cfg.parameters.get("spacing_mm"))
 
     backend = batch.backend
     from camrie_tools import __version__
@@ -473,7 +481,8 @@ def run_resolved(rc: ResolvedConfiguration) -> PipelineResult:
     rc = dataclasses.replace(rc, run_record={
         "camrie_version": __version__, "sequence_sha256": sequence_sha256(rc.acquisition.sequence),
         "execution_backend": backend, "empty_slices": list(empty), "slice_batch_id": batch.batch_id,
-        "koma_versions": batch.report["koma_versions"]})
+        "koma_versions": batch.report["koma_versions"],
+        **({"engine": batch.report["engine"]} if "engine" in batch.report else {})})
     configuration.save_yaml(rc, os.path.join(out, "resolved_config.yaml"))
     try:
         with np.load(batch.trajectory_path, allow_pickle=False) as trajectory:

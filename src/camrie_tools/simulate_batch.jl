@@ -13,6 +13,8 @@
 #   k.npz (Np x Nf complex64, only when every profile has the same length) and info.json.
 # * An entry may name a "coils" file (x, y, z in m and sens [x, y, z, coil]): KomaMRI then weights every isochromat with the
 #   sensitivity of each receive coil, and signal_flat.npz holds samples x coils (no k.npz).
+# * --sequence-only: nothing is simulated. The sequence is read as for a simulation and its pulses and gradients are also
+#   written to sequence_waveforms.npz, for an engine that is not KomaMRI (camrie_tools/mr0_engine.py).
 # * Any exception leaves the script with a nonzero exit status; there is no CPU fallback for --gpu.
 
 using SHA
@@ -28,7 +30,7 @@ const JSON = KomaInterface.JSON
 const NPZ = KomaInterface.NPZ
 
 function parse_arguments(argv)
-    args = Dict{String,Any}("gpu" => false, "serve" => false)
+    args = Dict{String,Any}("gpu" => false, "serve" => false, "sequence-only" => false)
     i = 1
     while i <= length(argv)
         a = argv[i]
@@ -37,6 +39,9 @@ function parse_arguments(argv)
             i += 1
         elseif a == "--serve"
             args["serve"] = true
+            i += 1
+        elseif a == "--sequence-only"
+            args["sequence-only"] = true
             i += 1
         elseif a in ("--seq", "--batch", "--B0", "--out", "--parallel")
             i == length(argv) && error("missing value for $a")
@@ -47,7 +52,7 @@ function parse_arguments(argv)
         end
     end
     if !args["serve"]
-        for key in ("seq", "batch", "B0", "out")
+        for key in (args["sequence-only"] ? ("seq", "B0", "out") : ("seq", "batch", "B0", "out"))
             haskey(args, key) || error("missing required argument --$key")
         end
         args["B0"] = parse(Float64, args["B0"])
@@ -114,6 +119,38 @@ sequence_fingerprint(seq) = (sum(Float64.(seq.DUR)),
                              sum(sum_abs(seq.RF[1, i].A) for i in 1:length(seq.DUR)),
                              Int(sum(seq.ADC.N)))
 
+# Every gradient as its corner points and every pulse as its samples, in s, T/m and T, with absolute times.
+function write_waveforms(seq, path::String)
+    t0 = Koma.get_block_start_times(seq)
+    out = Dict{String,Any}()
+    for (c, axis) in enumerate(("x", "y", "z"))
+        t, a = Float64[], Float64[]
+        for i in 1:length(seq.DUR)
+            g = seq.GR[c, i]
+            Koma.KomaMRIBase.is_on(g) || continue
+            knots = Float64.(Koma.times(g)) .+ t0[i]
+            append!(t, [knots[1]; knots; knots[end]])          # zero before the first and after the last corner
+            append!(a, [0.0; Float64.(Koma.ampls(g)); 0.0])
+        end
+        out["g$(axis)_t"], out["g$(axis)_a"] = t, a
+    end
+    rf_t, rf_b1, rf_df, lengths, centers = Float64[], ComplexF64[], Float64[], Int64[], Float64[]
+    for i in 1:length(seq.DUR)
+        rf = seq.RF[1, i]
+        Koma.is_RF_on(rf) || continue
+        t, b1 = Float64.(Koma.times(rf)), ComplexF64.(Koma.ampls(rf))
+        append!(rf_t, t .+ t0[i])
+        append!(rf_b1, b1)                                     # with the phase of the pulse
+        append!(rf_df, fill(Float64(sum(rf.Δf) / length(rf.Δf)), length(t)))
+        push!(lengths, length(t))
+        push!(centers, t0[i] + rf.delay + rf.center)
+        length(rf.Δf) > 1 && !all(==(rf.Δf[1]), rf.Δf) && error("a pulse changes its frequency; only KomaMRI simulates that")
+    end
+    merge!(out, Dict("rf_t" => rf_t, "rf_b1" => rf_b1, "rf_df" => rf_df, "rf_lengths" => lengths, "rf_center" => centers,
+                     "gamma_Hz_per_T" => [Float64(Koma.KomaMRIBase.γ)]))
+    NPZ.npzwrite(path, out)
+end
+
 function write_signal(raw, directory::String, B0::Float64, n_spins::Int, expected_samples::Int, n_coils::Int = 1)
     profiles = raw.profiles
     Np = length(profiles)
@@ -139,7 +176,7 @@ function write_signal(raw, directory::String, B0::Float64, n_spins::Int, expecte
     return Np, rectangular
 end
 
-function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64; parallel::Int = 1)
+function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64; parallel::Int = 1, sequence_only::Bool = false)
     SEQUENCE_LOADS[] = 0
     mkpath(out_dir)
     sha = bytes2hex(open(sha256, seq_file))
@@ -169,7 +206,8 @@ function main(seq_file::String, batch_file::String, out_dir::String, B0::Float64
         return Koma.Scanner(limits = Koma.HardwareLimits(; B0), receiver = receiver), size(maps["sens"], 4)
     end
 
-    batch = JSON.parsefile(batch_file)
+    sequence_only && write_waveforms(seq, joinpath(out_dir, "sequence_waveforms.npz"))
+    batch = sequence_only ? Any[] : JSON.parsefile(batch_file)
     n_entries = length(batch)
     # Entries run `parallel` at a time as Julia tasks; the CPU threads are shared out between them (a GPU run keeps one
     # thread per simulation, the tasks then overlap on the device).
@@ -228,8 +266,8 @@ function serve()
         status = "ok"
         try
             job = JSON.parse(line)
-            main(String(job["seq"]), String(job["batch"]), String(job["out"]), Float64(job["B0"]);
-                 parallel = Int(get(job, "parallel", 1)))
+            main(String(job["seq"]), String(get(job, "batch", "")), String(job["out"]), Float64(job["B0"]);
+                 parallel = Int(get(job, "parallel", 1)), sequence_only = Bool(get(job, "sequence_only", false)))
         catch err
             status = "error " * replace(sprint(showerror, err), '\n' => ' ')
             println(stderr, status)
@@ -242,6 +280,6 @@ end
 if ARGS_PARSED["serve"]
     serve()
 else
-    main(ARGS_PARSED["seq"], ARGS_PARSED["batch"], ARGS_PARSED["out"], ARGS_PARSED["B0"];
-         parallel = parse(Int, get(ARGS_PARSED, "parallel", "1")))
+    main(ARGS_PARSED["seq"], get(ARGS_PARSED, "batch", ""), ARGS_PARSED["out"], ARGS_PARSED["B0"];
+         parallel = parse(Int, get(ARGS_PARSED, "parallel", "1")), sequence_only = ARGS_PARSED["sequence-only"])
 end

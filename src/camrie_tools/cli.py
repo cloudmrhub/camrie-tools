@@ -34,6 +34,7 @@ _OPTION_FIELDS: Mapping[str, Any] = {
     "method": ("isochromats", "methods"), "seed": ("isochromats", "seed"),
     "threads": ("execution", "n_threads"), "parallel_slices": ("execution", "parallel_slices"),
     "cpu_percent": ("execution", "cpu_percent"), "gpu_slices": ("execution", "gpu_slices"),
+    "engine": ("execution", "engine"),
     "reconstruction": ("reconstruction", "module"), "filter": ("reconstruction", "filter"),
     "image_oversampling": ("reconstruction", "image_oversampling"),
     "kspace_oversampling": ("reconstruction", "kspace_oversampling"),
@@ -119,6 +120,9 @@ def _build_run_parser(sub: Any) -> None:
       help="octree_adaptive smallest cell edge in mm (default 0.5)")
     a("--seed", type=int, metavar="N", default=S, help="random seed, 0 to 2^32-1 (default: drawn and recorded)")
     a("--device", choices=configuration.DEVICES, default=S, help="simulation device (default cpu)")
+    a("--engine", choices=configuration.ENGINES, default=S,
+      help="who calculates the signal: koma (KomaMRI, every isochromat, default) or mr0 (MR-zero, a formula for the "
+           "dephasing inside each voxel: faster for spoiled sequences; needs pip install camrie-tools[mr0])")
     a("--cpu-percent", dest="cpu_percent", type=float, metavar="PCT", default=S,
       help="share of the available CPU cores to use, (0, 100] (default 100: all of them)")
     a("--threads", type=int, metavar="N", default=S,

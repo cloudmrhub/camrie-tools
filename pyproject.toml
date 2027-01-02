@@ -22,6 +22,7 @@ dependencies = [
 hdf5 = ["h5py"]
 test = ["pytest", "hypothesis"]
 playground = ["flask>=2.2"]
+mr0 = ["MRzeroCore>=1.6.1", "torch>=2.0"]   # second simulation engine (AGPL-3.0)
 
 [project.scripts]
 camrie = "camrie_tools.cli:main"

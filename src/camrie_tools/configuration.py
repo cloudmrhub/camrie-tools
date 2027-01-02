@@ -36,6 +36,7 @@ DEFAULT_SAMPLING_METHOD = "regular"
 FILTERS = ("hamming", "none")
 OVERSAMPLING_CHOICES = ("retain", "remove")
 DEVICES = ("cpu", "gpu")
+ENGINES = ("koma", "mr0")           # who calculates the signal: KomaMRI, or MR-zero (camrie_tools/mr0_engine.py)
 RECONSTRUCTIONS = ("cartesian2d",)
 SEQUENCE_SUFFIXES = (".seq", ".mtrk")
 
@@ -175,6 +176,7 @@ class ExecutionConfig:
     parallel_slices: Optional[int] = None   # explicit slice-preparation workers; None = follow cpu_percent
     cpu_percent: float = 100.0              # share of the available CPU cores a run may use
     gpu_slices: int = 1                     # slices simulated at the same time on the GPU (GPU runs only)
+    engine: str = "koma"
 
 
 @dataclass(frozen=True)
@@ -714,6 +716,9 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
             _number(seed_raw, "isochromats.seed", errors, integer=True, minimum=0, maximum=2 ** 32 - 1))
 
     device = _choice(exe.get("device", "cpu"), "execution.device", DEVICES, errors)
+    engine = _choice(exe.get("engine") if exe.get("engine") is not None else "koma", "execution.engine", ENGINES, errors)
+    if engine == "mr0" and methods and methods != ("regular",):
+        errors.append("isochromats.methods: engine mr0 calculates voxels on a regular grid; use the method regular")
     n_threads = (_number(exe["n_threads"], "execution.n_threads", errors, integer=True, minimum=1)
                  if exe.get("n_threads") is not None else None)
     parallel = (_number(exe["parallel_slices"], "execution.parallel_slices", errors, integer=True, minimum=1)
@@ -749,7 +754,7 @@ def resolve(raw: Mapping[str, Any], source: str = "api") -> ResolvedConfiguratio
         acquisition=AcquisitionConfig(sequence, b0),
         prescription=PrescriptionConfig(affine, normal, isocenter, rotation, translation, num_slices, gap),
         isochromats=IsochromatsConfig(methods, parameters, margin, seed),
-        execution=ExecutionConfig(device, n_threads, parallel, cpu_percent, gpu_slices),
+        execution=ExecutionConfig(device, n_threads, parallel, cpu_percent, gpu_slices, engine),
         reconstruction=ReconstructionConfig(module, filt, image_oversampling, kspace_oversampling),
         output=OutputConfig(out_dir, **flags),
         resolved=resolved_output or None,
@@ -775,7 +780,8 @@ API_KEYWORDS: Mapping[str, Tuple[str, str]] = {
     "method_parameters": ("isochromats", "parameters"), "margin_mm": ("isochromats", "margin_mm"),
     "seed": ("isochromats", "seed"),
     "n_threads": ("execution", "n_threads"), "parallel_slices": ("execution", "parallel_slices"),
-    "cpu_percent": ("execution", "cpu_percent"), "gpu_slices": ("execution", "gpu_slices"), "gpu_slices": ("execution", "gpu_slices"),
+    "cpu_percent": ("execution", "cpu_percent"), "gpu_slices": ("execution", "gpu_slices"),
+    "engine": ("execution", "engine"),
     "reconstruction": ("reconstruction", "module"),
     "image_oversampling": ("reconstruction", "image_oversampling"),
     "kspace_oversampling": ("reconstruction", "kspace_oversampling"),

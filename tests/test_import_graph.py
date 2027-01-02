@@ -19,7 +19,8 @@ ALLOWED_IMPORTS = {
     "sequence": {"errors", "slice_layout"},
     "body_model": {"geometry", "errors"},
     "isochromats": {"geometry", "body_model", "configuration", "errors"},
-    "simulation": {"geometry", "isochromats", "errors", "cpu", "progress"},
+    "simulation": {"geometry", "isochromats", "errors", "cpu", "progress", "mr0_engine"},
+    "mr0_engine": {"errors", "progress"},
     "configuration": {"geometry", "sequence", "body_model", "errors"},
     "reconstruction": {"geometry", "errors"},
 }

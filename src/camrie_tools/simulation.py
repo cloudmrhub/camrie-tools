@@ -113,11 +113,12 @@ def resolve_julia_backend(environ: Optional[Mapping[str, str]] = None) -> JuliaB
 
 
 def build_batch_command(backend: JuliaBackend, *, sequence_file, manifest_path, out_dir, b0, n_threads, use_gpu,
-                        parallel: int = 1) -> List[str]:
+                        parallel: int = 1, sequence_only: bool = False) -> List[str]:
     """``julia --project=P --threads=N --startup-file=no simulate_batch.jl --seq S --batch M --B0 b --out D [--gpu]``.
 
     No ``-O`` flag: the cached CamrieWarmup code is only reused when Julia runs with the flags it was precompiled with.
-    ``parallel`` > 1 simulates that many slices of the batch at a time.
+    ``parallel`` > 1 simulates that many slices of the batch at a time. ``sequence_only`` reads the sequence and writes what
+    another engine needs; no slice is simulated.
     """
     command = [backend.executable, f"--project={backend.project}", f"--threads={int(n_threads)}", "--startup-file=no",
                simulate_batch_path(), "--seq", str(sequence_file), "--batch", str(manifest_path), "--B0", repr(float(b0)),
@@ -126,6 +127,8 @@ def build_batch_command(backend: JuliaBackend, *, sequence_file, manifest_path, 
         command.append("--gpu")
     if parallel and int(parallel) > 1:
         command += ["--parallel", str(int(parallel))]
+    if sequence_only:
+        command.append("--sequence-only")
     return command
 
 
@@ -247,6 +250,7 @@ class JuliaSession:
         job["B0"] = float(arguments[arguments.index("--B0") + 1])
         if "--parallel" in arguments:
             job["parallel"] = int(arguments[arguments.index("--parallel") + 1])
+        job["sequence_only"] = "--sequence-only" in arguments
         tail: collections.deque = collections.deque(maxlen=STDERR_TAIL_LINES)
         view = _SimulationProgress()
         status: Optional[str] = None
@@ -304,18 +308,25 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
                     use_gpu: bool = False, n_threads: Optional[int] = None, expected_sha256: Optional[str] = None,
                     backend: Optional[JuliaBackend] = None, batch_id: Optional[str] = None,
                     parallel: int = 1, profiles: bool = False,
-                    coil_paths: Optional[Sequence[str]] = None) -> BatchResult:
+                    coil_paths: Optional[Sequence[str]] = None, engine: str = "koma",
+                    spacing_mm: Optional[Sequence[float]] = None) -> BatchResult:
     """Simulate every phantom in one Julia process; raises SimulationError/GpuUnavailableError, never retries or falling back.
 
     ``n_threads`` defaults to every core available to the process. ``parallel`` slices are simulated at the same time
     (the CPU threads are shared out between them). With ``profiles`` each signal is the list of its readouts, which may have
     different lengths (calibration scans). ``coil_paths`` names the sensitivity file of each phantom (see
-    ``save_coil_maps``): the signal of every receive coil is then returned."""
+    ``save_coil_maps``): the signal of every receive coil is then returned.
+
+    With ``engine="mr0"`` Julia only reads the sequence and MR-zero calculates the signal of each phantom, whose points are
+    voxels of ``spacing_mm`` (see ``mr0_engine``)."""
     if not phantom_paths or len(phantom_paths) != len(sim_output_dirs):
         raise SimulationError("a Slice_Batch needs one output directory for each phantom file and at least one phantom")
     if n_threads is None:
         from camrie_tools.cpu import cpu_budget
         n_threads = cpu_budget()
+    if engine == "mr0":
+        from camrie_tools import mr0_engine
+        mr0_engine.check_available(use_gpu)                 # before the minutes that Julia may take
     batch_id = batch_id or uuid.uuid4().hex[:8]
     backend = backend or resolve_julia_backend()
     batch_dir = os.path.dirname(os.path.abspath(sim_output_dirs[0]))
@@ -327,10 +338,11 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
             entry["coils"] = str(path)
         json.dump(entries, handle, indent=2)
     command = build_batch_command(backend, sequence_file=sequence_file, manifest_path=manifest, out_dir=batch_dir, b0=b0,
-                                  n_threads=n_threads, use_gpu=use_gpu, parallel=parallel)
+                                  n_threads=n_threads, use_gpu=use_gpu and engine == "koma", parallel=parallel,
+                                  sequence_only=engine != "koma")
     print(f"[Slice_Batch {batch_id}] {len(phantom_paths)} slice(s): {' '.join(command)}")
     session = _ACTIVE_SESSION
-    if session is not None and session.use_gpu == use_gpu and session.backend == backend:
+    if session is not None and (session.use_gpu == use_gpu or engine != "koma") and session.backend == backend:
         returncode, tail = session.run(command)
     else:
         returncode, tail = _run_command(command, os.environ)
@@ -351,6 +363,22 @@ def run_slice_batch(sequence_file, phantom_paths: Sequence[str], sim_output_dirs
     if expected_sha256 is not None and report.get("sequence_sha256") != expected_sha256:
         raise SimulationError(f"Slice_Batch {batch_id}: the simulated sequence sha256 {report.get('sequence_sha256')} "
                               f"differs from the Sequence_File's {expected_sha256}")
+    if engine == "mr0":
+        signals, infos = mr0_engine.simulate(batch_dir, phantom_paths, coil_paths=coil_paths, spacing_mm=spacing_mm,
+                                             use_gpu=use_gpu, n_threads=n_threads)
+        report = {**report, "engine": mr0_engine.versions(), "backend": "gpu" if use_gpu else "cpu"}
+        kspace = []
+        for data, info in zip(signals, infos):              # [coil, sample]
+            if profiles:
+                cuts = np.cumsum(info["profile_lengths"])[:-1]
+                coils = [np.split(coil, cuts) for coil in data]
+            elif len(set(info["profile_lengths"])) == 1:
+                coils = data.reshape(len(data), len(info["profile_lengths"]), -1)
+            else:
+                raise UnsupportedAcquisitionError(f"Slice_Batch {batch_id}: the profiles have different lengths")
+            kspace.append(coils if coil_paths else coils[0])
+        return BatchResult(batch_id, tuple(kspace), tuple(infos), report, os.path.join(batch_dir, "trajectory.npz"),
+                           os.path.join(batch_dir, "sequence_events.json"), report["backend"])
     if report.get("backend") != ("gpu" if use_gpu else "cpu"):
         raise SimulationError(f"Slice_Batch {batch_id}: backend {report.get('backend')!r} differs from the requested one")
 
